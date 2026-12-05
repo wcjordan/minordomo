@@ -35,44 +35,54 @@ try {
   process.exit(0);
 }
 
-// Two-pass JSON extraction (mirrors check-run-errors.py)
-function extractRunLog(text) {
-  // Pass 1: first ```json code block
-  const blockMatch = text.match(/```(?:json)?\s*\n([\s\S]*?)```/);
-  if (blockMatch) {
+// Collect every run-log document in the file. The file may hold several run
+// logs (e.g. minordomo-steps concatenates one per stage), so scan all
+// ```json code blocks and all single-line JSON objects rather than stopping
+// at the first match.
+function extractRunLogs(text) {
+  const logs = [];
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  for (const match of text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) {
     try {
-      return JSON.parse(blockMatch[1]);
-    } catch (e) { /* fall through */ }
+      const parsed = JSON.parse(match[1]);
+      if (isObject(parsed)) logs.push(parsed);
+    } catch (e) { /* not JSON; skip */ }
   }
-  // Pass 2: last parseable JSON line
-  const lines = text.split('\n').reverse();
-  for (const line of lines) {
+  for (const line of text.split('\n')) {
     const trimmed = line.trim();
-    if (!trimmed) continue;
+    if (!trimmed.startsWith('{')) continue;
     try {
-      return JSON.parse(trimmed);
-    } catch (e) { continue; }
+      const parsed = JSON.parse(trimmed);
+      if (isObject(parsed)) logs.push(parsed);
+    } catch (e) { /* not JSON; skip */ }
   }
-  return null;
+  return logs;
 }
 
-const runLog = extractRunLog(content);
-if (!runLog) {
+const runLogs = extractRunLogs(content);
+if (runLogs.length === 0) {
   process.stderr.write('WARNING: Could not parse run log JSON; skipping Discord notification\n');
   process.exit(0);
 }
 
-const prUrls = [];
-if (Array.isArray(runLog.steps)) {
+// Set dedupes a URL that appears in more than one place (e.g. a code block
+// that is also echoed as a compact line).
+const prUrlSet = new Set();
+for (const runLog of runLogs) {
+  if (!Array.isArray(runLog.steps)) continue;
   for (const step of runLog.steps) {
-    if (step.pr_url) {
-      prUrls.push(step.pr_url);
+    if (!step || typeof step !== 'object') continue;
+    if (typeof step.pr_url === 'string' && step.pr_url) {
+      prUrlSet.add(step.pr_url);
     }
     if (Array.isArray(step.pr_urls)) {
-      prUrls.push(...step.pr_urls);
+      for (const url of step.pr_urls) {
+        if (typeof url === 'string' && url) prUrlSet.add(url);
+      }
     }
   }
 }
+const prUrls = [...prUrlSet];
 
 if (prUrls.length === 0) {
   process.exit(0);

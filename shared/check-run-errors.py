@@ -9,9 +9,10 @@ errors using two strategies:
    This handles the real agent output format where the run log is emitted as
    a markdown-fenced JSON block.
 
-2. Last JSON line (fallback): scan lines in reverse for the last parseable JSON
-   object. Handles compact single-line JSON output (e.g. the test-fixture format
-   where the claude result field is a single-line JSON string).
+2. JSON lines (fallback): check every single-line JSON object, since the file
+   may concatenate several run logs (one per stage). Handles compact JSON
+   output (e.g. the test-fixture format where the claude result field is a
+   single-line JSON string).
 
 With --transcript <path>: reads the Claude Code JSONL transcript instead, collects
 all assistant text entries, and runs the same has_errors() check on the combined text.
@@ -36,16 +37,19 @@ def has_errors(content):
         except (json.JSONDecodeError, ValueError):
             continue
 
-    # Fallback: last parseable JSON line (compact single-line result format)
-    for line in reversed(content.splitlines()):
+    # Fallback: every single-line JSON object (compact result format). The file
+    # may hold several run logs (minordomo-steps concatenates one per stage),
+    # so check all of them rather than only the last.
+    for line in content.splitlines():
         line = line.strip()
-        if not line:
+        if not line.startswith('{'):
             continue
         try:
             d = json.loads(line)
-            return d.get('status') == 'failure' or bool(d.get('errors'))
         except (json.JSONDecodeError, ValueError):
             continue
+        if isinstance(d, dict) and (d.get('status') == 'failure' or d.get('errors')):
+            return True
 
     return False
 
