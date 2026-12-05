@@ -79,23 +79,26 @@ pipeline {
                         claude -p "$(cat majordomo/system-prompt.md)" --output-format json \
                           > /tmp/claude-output.json || CLAUDE_EXIT=$?
 
-                        bd dolt pull && bd dolt push
+                        # Write the report before the beads sync so a failed push
+                        # still leaves a run log for the PR notification in post.
                         python3 shared/report-token-usage.py /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
+                        bd dolt pull && bd dolt push
                         exit $CLAUDE_EXIT
                     '''
-                    script {
-                        try {
-                            sh "DISCORD_WEBHOOK_URL='${DISCORD_WEBHOOK_URL}' node shared/notify-pr-discord.js /tmp/prompt-output.txt || true"
-                        } catch (e) {
-                            echo "Discord credential not configured; skipping PR notification"
-                        }
-                    }
                 }
             }
             post {
                 always {
                     container('majordomo') {
                         script {
+                            // Notify in post so PRs opened during the run are announced even
+                            // when the main step fails (claude exit, beads push, timeout).
+                            // DISCORD_WEBHOOK_URL comes from the stage environment block.
+                            try {
+                                sh 'node shared/notify-pr-discord.js /tmp/prompt-output.txt || true'
+                            } catch (e) {
+                                echo "Discord notification step failed; skipping PR notification"
+                            }
                             def output = sh(
                                 script: 'cat /tmp/beads-output.txt /tmp/prompt-output.txt 2>/dev/null || true',
                                 returnStdout: true

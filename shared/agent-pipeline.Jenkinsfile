@@ -81,12 +81,14 @@ timestamps {
                                                 bash ../shared/run-claude.sh || CLAUDE_EXIT=\$?
 
                                                 cd ../
-                                                bd dolt pull && bd dolt push
+                                                # Report and notify before the beads sync and error check so a
+                                                # failed push or a run with errors still announces opened PRs.
                                                 TRANSCRIPT_PATH=\$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
                                                 python3 shared/report-token-usage.py --transcript "\$TRANSCRIPT_PATH" 2>&1 | tee /tmp/prompt-output.txt || true
-                                                python3 shared/check-run-errors.py --transcript "\$TRANSCRIPT_PATH" /tmp/prompt-output.txt
-
                                                 DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
+
+                                                bd dolt pull && bd dolt push
+                                                python3 shared/check-run-errors.py --transcript "\$TRANSCRIPT_PATH" /tmp/prompt-output.txt
                                                 exit \$CLAUDE_EXIT
                                             """
                                         } else {
@@ -102,10 +104,12 @@ timestamps {
                                                 > /tmp/claude-output.json || CLAUDE_EXIT=\$?
 
                                                 cd ../
-                                                bd dolt pull && bd dolt push
+                                                # Report and notify before the beads sync so a failed push
+                                                # still announces opened PRs.
                                                 python3 shared/report-token-usage.py /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
-
                                                 DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
+
+                                                bd dolt pull && bd dolt push
                                                 exit \$CLAUDE_EXIT
                                             """
                                         }

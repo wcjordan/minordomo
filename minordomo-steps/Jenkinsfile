@@ -141,19 +141,23 @@ timestamps {
                                         # Return to workspace root for beads sync and reporting.
                                         cd ../
 
-                                        bd dolt pull && bd dolt push
-
                                         # Token usage and PR notification: process all per-task outputs.
+                                        # Runs before the beads sync so a failed push cannot suppress
+                                        # notifications for PRs that were already opened.
                                         > /tmp/prompt-output.txt
                                         for TASK_ID in "\${STAGE_ARRAY[@]}"; do
                                             OUTPUT_FILE="/tmp/claude-output-\${TASK_ID}.json"
                                             if [[ -f "\$OUTPUT_FILE" ]]; then
-                                                python3 shared/report-token-usage.py "\$OUTPUT_FILE" 2>&1 >> /tmp/prompt-output.txt || true
+                                                STAGE_REPORT="/tmp/prompt-output-\${TASK_ID}.txt"
+                                                python3 shared/report-token-usage.py "\$OUTPUT_FILE" > "\$STAGE_REPORT" || true
+                                                cat "\$STAGE_REPORT" >> /tmp/prompt-output.txt
                                                 echo "" >> /tmp/prompt-output.txt
+                                                # Notify per stage so each stage's run log is parsed on its own.
+                                                DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js "\$STAGE_REPORT" || true
                                             fi
                                         done
 
-                                        DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
+                                        bd dolt pull && bd dolt push
 
                                         exit \$OVERALL_EXIT
                                     """

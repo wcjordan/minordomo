@@ -62,6 +62,20 @@ setup() {
     [ "$status" -eq 0 ]
 }
 
+@test "exits 1 when an earlier stage's inline run log has errors but the last succeeds" {
+    TMPFILE="$(mktemp)"
+    printf '%s\n' \
+        '=== Agent Output ===' \
+        '{"status": "failure", "steps": [], "errors": ["stage 1 broke"]}' \
+        '' \
+        '=== Agent Output ===' \
+        '{"status": "success", "steps": [], "errors": []}' \
+        > "$TMPFILE"
+    run python3 "$SCRIPT" "$TMPFILE"
+    rm -f "$TMPFILE"
+    [ "$status" -eq 1 ]
+}
+
 # --- --transcript flag (Claude Code JSONL transcript mode) ---
 
 @test "--transcript: exits 0 for success transcript fixture" {
