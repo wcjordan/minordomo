@@ -332,20 +332,12 @@ Initialize: `epics_checked = 0`, `prs_finalized = 0`, `epics_skipped = 0`, `epic
       git -C /tmp/spinoff-<EPIC_KEY> commit -m "docs: update general docs from <EPIC_KEY> planning artifacts"
       ```
 
-      **3. Delete the spec doc and research directory if they exist:**
+      **3. Delete the spec doc and research directory, and push the branch:**
       ```bash
-      git -C /tmp/spinoff-<EPIC_KEY> rm -f  --ignore-unmatch docs/planning/<EPIC_KEY>-spec.md
-      git -C /tmp/spinoff-<EPIC_KEY> rm -rf --ignore-unmatch docs/research/<EPIC_KEY>/
+      shared/remove-planning-docs.sh /tmp/spinoff-<EPIC_KEY> <EPIC_KEY>
       ```
 
-      **4. Commit and push if any deletions were staged** (`git diff --cached --quiet` exits non-zero):
-      ```bash
-      git -C /tmp/spinoff-<EPIC_KEY> commit -m "chore: remove planning docs for <EPIC_KEY>"
-      git -C /tmp/spinoff-<EPIC_KEY> push origin feature/<EPIC_KEY>
-      ```
-      If `git diff --cached --quiet` exits zero (nothing staged), skip the commit and continue.
-
-      **5. On any error** in this sub-step (clone, checkout, push, or unexpected failure): append a per-Epic error to `epic_errors`, increment `epics_skipped`, and continue to the next Story (leave the PR a draft while the branch is in an uncertain state).
+      **4. On any error** in this sub-step (clone, checkout, push, or unexpected failure): append a per-Epic error to `epic_errors`, increment `epics_skipped`, and continue to the next Story (leave the PR a draft while the branch is in an uncertain state).
 
    i. **Read commit messages from the feature branch:** Run:
       ```bash

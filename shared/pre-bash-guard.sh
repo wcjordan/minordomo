@@ -6,7 +6,8 @@
 # The generated section (between BEGIN/END markers) is maintained by shared/generate-safety-rules.sh.
 # Run that script after editing shared/safety-rules.yaml; do not edit the generated section directly.
 #
-# Exits 0 to allow, 1 to block. Reason is written to stderr.
+# Exits 0 to allow, 2 to block. Reason is written to stderr, which Claude Code shows to the agent.
+# It must be 2: Claude Code treats any other non-zero exit as a hook error and runs the command anyway.
 # Fails open on JSON parse errors so a buggy hook never silently blocks commands.
 
 set -uo pipefail
@@ -26,7 +27,7 @@ except Exception:
 
 block() {
     echo "pre-bash-guard: BLOCKED — $1" >&2
-    exit 1
+    exit 2
 }
 
 matches() {

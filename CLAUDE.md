@@ -29,7 +29,7 @@ Safety rules are the single source of truth in `shared/safety-rules.yaml`. Run `
 
 To test the pre-bash-guard hook locally:
 ```bash
-# Should block (exit 1):
+# Should block (exit 2; Claude Code ignores any other non-zero code):
 echo '{"tool_input": {"command": "git push --force origin main"}}' | shared/pre-bash-guard.sh
 
 # Should allow (exit 0):
