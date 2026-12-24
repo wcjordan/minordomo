@@ -75,6 +75,16 @@ pipeline {
                         echo "$USAGE_JSON" > /tmp/usage-check.json
                         echo "$USAGE_EXIT" > /tmp/usage-check.exit
 
+                        # Skip launching claude when no step has anything to act on.
+                        # Fails open: if something can't be checked, claude runs and reports it.
+                        WORK_EXIT=0
+                        WORK_JSON=$(python3 shared/check-work-needed.py) || WORK_EXIT=$?
+                        echo "$WORK_JSON" | tee /tmp/work-check.json
+                        if [ "$WORK_EXIT" -ne 0 ] && [[ "$WORK_JSON" == *'"action": "exit"'* ]]; then
+                            echo "$WORK_JSON" >> /tmp/beads-output.txt
+                            exit 0
+                        fi
+
                         CLAUDE_EXIT=0
                         claude -p "$(cat majordomo/system-prompt.md)" --output-format json \
                           > /tmp/claude-output.json || CLAUDE_EXIT=$?

@@ -125,7 +125,7 @@ MOCK
     [ "$(git branch --show-current)" = "task/minordomo-100.1" ]
 }
 
-@test "worker mode: checks out feature branch and creates fresh task branch" {
+@test "worker mode: checks out the feature branch and stays on it" {
     # Pre-create feature branch on remote (worker assumes it exists)
     local work="$BATS_TEST_TMPDIR/pre"
     git clone "$REMOTE" "$work" -q
@@ -134,7 +134,7 @@ MOCK
 
     cd "$BATS_TEST_TMPDIR"
     source "$REPO_ROOT/shared/setup-workspace.sh" worker
-    [ "$(git branch --show-current)" = "task/minordomo-100.1" ]
+    [ "$(git branch --show-current)" = "feature/minordomo-100" ]
 }
 
 @test "worker mode: first task triggers merge of base branch into feature branch" {

@@ -12,7 +12,7 @@ setup() {
 
     MOCKS="$BATS_TEST_TMPDIR/mocks"
     mkdir -p "$MOCKS"
-    export PATH="$MOCKS:$PATH"
+    export MOCKS PATH="$MOCKS:$PATH"
 
     # Default bd mock: handles all subcommands used by sweep + sub-scripts
     cat > "$MOCKS/bd" << 'MOCK'
@@ -319,4 +319,34 @@ MOCK
     run "$SCRIPT"
     [ "$status" -eq 0 ]
     echo "$output" | grep -q "Swept 0 stale task(s) to open (0 comment errors)."
+}
+
+# ---------------------------------------------------------------------------
+# Stage already on the feature branch: closed, not reset
+# ---------------------------------------------------------------------------
+
+@test "stage whose commit is on the feature branch: closed instead of reset" {
+    cat > "$MOCKS/gh" << 'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+    api) printf 'Add a\n\nBeads-Task: minordomo-test-1\n' ;;
+    *) echo '[]' ;;
+esac
+MOCK
+    cat > "$MOCKS/bd" << 'MOCK'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "list "*) echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"}]' ;;
+    "show minordomo-test-1") echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1"}]' ;;
+    "show "*) echo '[{"id":"minordomo-story-1","title":"Story: T","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99"}]' ;;
+    update*) touch "$MOCKS/update-was-called" ;;
+    "close minordomo-test-1") touch "$MOCKS/close-was-called" ;;
+esac
+MOCK
+    chmod +x "$MOCKS/gh" "$MOCKS/bd"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$MOCKS/close-was-called" ]
+    [ ! -f "$MOCKS/update-was-called" ]
 }

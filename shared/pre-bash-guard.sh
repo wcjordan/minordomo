@@ -6,7 +6,8 @@
 # The generated section (between BEGIN/END markers) is maintained by shared/generate-safety-rules.sh.
 # Run that script after editing shared/safety-rules.yaml; do not edit the generated section directly.
 #
-# Exits 0 to allow, 1 to block. Reason is written to stderr.
+# Exits 0 to allow, 2 to block. Reason is written to stderr, which Claude Code shows to the agent.
+# It must be 2: Claude Code treats any other non-zero exit as a hook error and runs the command anyway.
 # Fails open on JSON parse errors so a buggy hook never silently blocks commands.
 
 set -uo pipefail
@@ -26,7 +27,7 @@ except Exception:
 
 block() {
     echo "pre-bash-guard: BLOCKED — $1" >&2
-    exit 1
+    exit 2
 }
 
 matches() {
@@ -108,11 +109,18 @@ if matches '\beval\s+.*\$'; then
 fi
 
 # Block bd close / beads-write.sh close in worker and planning contexts.
-# Majordomo closes beads tasks automatically via sync_pr_merge_status when the PR is merged.
+# Stage beads are closed by publish-stage.sh (run by the Jenkins job); Plan beads by Majordomo.
 if [[ "${AGENT_ROLE:-}" == "worker" || "${AGENT_ROLE:-}" == "planning" ]]; then
     if matches '(^|[;&|[:space:]])bd[[:space:]]+close([[:space:]]|$)' || \
        matches '[^ ]*beads-write\.sh[[:space:]]+close([[:space:]]|$)'; then
-        block "bd close not allowed in worker/planning context; Majordomo closes beads tasks when the PR is merged."
+        block "bd close not allowed in worker/planning context; the pipeline closes beads tasks."
+    fi
+fi
+
+# Workers commit locally; publish-stage.sh folds the stage into one commit and pushes it.
+if [[ "${AGENT_ROLE:-}" == "worker" ]]; then
+    if matches '(^|[;&|[:space:]])git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?push([[:space:]]|$)'; then
+        block "git push not allowed in worker context; the Jenkins job publishes the stage. Use push-partial-work.sh to save partial work."
     fi
 fi
 
