@@ -241,3 +241,22 @@ guard() {
     run guard "shared/beads-write.sh close minordomo-123"
     [ "$status" -eq 0 ]
 }
+
+# ---------------------------------------------------------------------------
+# git push guard: blocked for workers only; the Jenkins job publishes their stage
+# ---------------------------------------------------------------------------
+
+@test "blocks git push when AGENT_ROLE=worker" {
+    export AGENT_ROLE=worker
+    run bash -c 'echo "{\"tool_input\": {\"command\": \"git add -A && git push origin HEAD\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh"
+    [ "$status" -eq 1 ]
+}
+
+@test "allows push-partial-work.sh when AGENT_ROLE=worker, and git push when AGENT_ROLE=planning" {
+    export AGENT_ROLE=worker
+    run bash -c 'echo "{\"tool_input\": {\"command\": \"/ws/shared/push-partial-work.sh wip\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh"
+    [ "$status" -eq 0 ]
+    export AGENT_ROLE=planning
+    run bash -c 'echo "{\"tool_input\": {\"command\": \"git push origin task/x\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh"
+    [ "$status" -eq 0 ]
+}

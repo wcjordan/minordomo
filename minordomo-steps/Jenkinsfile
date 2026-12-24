@@ -1,5 +1,6 @@
 // Multi-step worker job: runs all implementation stages for an epic in a single Jenkins run.
-// Each stage creates its own PR; successive stage branches are stacked on the previous one.
+// Each stage becomes one commit on the epic's feature branch, which has a single PR to the base
+// branch. shared/publish-stage.sh pushes the commit, opens the PR and advances the beads.
 // BEADS_TASK_ID is the first (or resumption) stage task ID to run from.
 
 def GAR_HOST = 'us-east4-docker.pkg.dev'
@@ -68,7 +69,7 @@ timestamps {
                                         export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
                                         export INTERACTIVE_MODE=false
 
-                                        # Bootstrap: clone repo, set up feature branch, create first task branch.
+                                        # Bootstrap: clone repo, check out the feature branch.
                                         # Sets REPO, EPIC_KEY, FEATURE_BRANCH, SHARED, BEADS_DIR, GH_ISSUE_NUMBER.
                                         source shared/bootstrap.sh worker
 
@@ -104,52 +105,42 @@ timestamps {
                                         bd list | tee /tmp/beads-output.txt
 
                                         OVERALL_EXIT=0
-                                        PREV_TASK_ID=""
 
-                                        for i in "\${!STAGE_ARRAY[@]}"; do
-                                            TASK_ID="\${STAGE_ARRAY[\$i]}"
+                                        for ((i = START_INDEX; i < \${#STAGE_ARRAY[@]}; i++)); do
+                                            export BEADS_TASK_ID="\${STAGE_ARRAY[\$i]}"
+                                            NEXT_TASK_ID="\${STAGE_ARRAY[\$((i + 1))]:-}"
+                                            STAGE_BASE_SHA=\$(git rev-parse HEAD)
+                                            STAGE_OUTPUT="/tmp/claude-output-\${BEADS_TASK_ID}.json"
+                                            STAGE_REPORT="/tmp/prompt-output-\${BEADS_TASK_ID}.txt"
 
-                                            if [[ \$i -lt \$START_INDEX ]]; then
-                                                PREV_TASK_ID="\$TASK_ID"
-                                                continue
-                                            fi
-
-                                            if [[ \$i -gt \$START_INDEX ]]; then
-                                                # Subsequent task: stack this branch on the previous task's branch.
-                                                git fetch origin "task/\${PREV_TASK_ID}"
-                                                git checkout -b "task/\${TASK_ID}" "origin/task/\${PREV_TASK_ID}"
-                                                "\$SHARED/beads-write.sh" update "\$TASK_ID" --claim
-                                                export TARGET_BRANCH="task/\${PREV_TASK_ID}"
-                                            else
-                                                # First task in this run: PR targets the feature branch.
-                                                export TARGET_BRANCH="\$FEATURE_BRANCH"
-                                            fi
-
-                                            export BEADS_TASK_ID="\$TASK_ID"
                                             CLAUDE_EXIT=0
                                             claude -p "\$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
-                                                > "/tmp/claude-output-\${TASK_ID}.json" || CLAUDE_EXIT=\$?
+                                                > "\$STAGE_OUTPUT" || CLAUDE_EXIT=\$?
+                                            python3 "\$SHARED/report-token-usage.py" "\$STAGE_OUTPUT" > "\$STAGE_REPORT" || true
 
                                             if [[ \$CLAUDE_EXIT -ne 0 ]]; then
                                                 OVERALL_EXIT=\$CLAUDE_EXIT
                                                 break
                                             fi
 
-                                            PREV_TASK_ID="\$TASK_ID"
+                                            # Also claims the next stage. Its run log is appended to the stage's report.
+                                            if ! "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" "\$STAGE_REPORT" "\$NEXT_TASK_ID" \\
+                                                    > /tmp/publish-output.txt; then
+                                                OVERALL_EXIT=1
+                                            fi
+                                            cat /tmp/publish-output.txt >> "\$STAGE_REPORT"
+                                            [[ \$OVERALL_EXIT -eq 0 ]] || break
                                         done
 
                                         # Return to workspace root for beads sync and reporting.
                                         cd ../
 
-                                        # Token usage and PR notification: process all per-task outputs.
-                                        # Runs before the beads sync so a failed push cannot suppress
-                                        # notifications for PRs that were already opened.
+                                        # PR notification: runs before the beads sync so a failed push cannot
+                                        # suppress notifications for PRs that were already opened.
                                         > /tmp/prompt-output.txt
                                         for TASK_ID in "\${STAGE_ARRAY[@]}"; do
-                                            OUTPUT_FILE="/tmp/claude-output-\${TASK_ID}.json"
-                                            if [[ -f "\$OUTPUT_FILE" ]]; then
-                                                STAGE_REPORT="/tmp/prompt-output-\${TASK_ID}.txt"
-                                                python3 shared/report-token-usage.py "\$OUTPUT_FILE" > "\$STAGE_REPORT" || true
+                                            STAGE_REPORT="/tmp/prompt-output-\${TASK_ID}.txt"
+                                            if [[ -f "\$STAGE_REPORT" ]]; then
                                                 cat "\$STAGE_REPORT" >> /tmp/prompt-output.txt
                                                 echo "" >> /tmp/prompt-output.txt
                                                 # Notify per stage so each stage's run log is parsed on its own.

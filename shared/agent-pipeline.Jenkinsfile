@@ -76,6 +76,7 @@ timestamps {
                                                 source shared/bootstrap.sh worker
 
                                                 bd list | tee /tmp/beads-output.txt
+                                                STAGE_BASE_SHA=\$(git rev-parse HEAD)
                                                 CLAUDE_EXIT=0
                                                 cat '${agentPromptPath}' > /tmp/system-prompt.md
                                                 bash ../shared/run-claude.sh || CLAUDE_EXIT=\$?
@@ -85,6 +86,12 @@ timestamps {
                                                 # failed push or a run with errors still announces opened PRs.
                                                 TRANSCRIPT_PATH=\$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
                                                 python3 shared/report-token-usage.py --transcript "\$TRANSCRIPT_PATH" 2>&1 | tee /tmp/prompt-output.txt || true
+                                                # Publish the stage: commit on the feature branch, epic PR, close the bead.
+                                                if [[ \$CLAUDE_EXIT -eq 0 ]]; then
+                                                    (cd "\$REPO" && "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" /tmp/prompt-output.txt) \\
+                                                        > /tmp/publish-output.txt || CLAUDE_EXIT=\$?
+                                                    cat /tmp/publish-output.txt >> /tmp/prompt-output.txt
+                                                fi
                                                 DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
 
                                                 bd dolt pull && bd dolt push
@@ -99,6 +106,7 @@ timestamps {
                                                 source shared/bootstrap.sh ${AGENT_MODE}
 
                                                 bd list | tee /tmp/beads-output.txt
+                                                STAGE_BASE_SHA=\$(git rev-parse HEAD)
                                                 CLAUDE_EXIT=0
                                                 claude -p "\$(cat ${agentPromptPath})" --output-format json \\
                                                 > /tmp/claude-output.json || CLAUDE_EXIT=\$?
@@ -107,6 +115,12 @@ timestamps {
                                                 # Report and notify before the beads sync so a failed push
                                                 # still announces opened PRs.
                                                 python3 shared/report-token-usage.py /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
+                                                # Publish the stage: commit on the feature branch, epic PR, close the bead.
+                                                if [[ "${AGENT_MODE}" == "worker" && \$CLAUDE_EXIT -eq 0 ]]; then
+                                                    (cd "\$REPO" && "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" /tmp/prompt-output.txt) \\
+                                                        > /tmp/publish-output.txt || CLAUDE_EXIT=\$?
+                                                    cat /tmp/publish-output.txt >> /tmp/prompt-output.txt
+                                                fi
                                                 DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
 
                                                 bd dolt pull && bd dolt push

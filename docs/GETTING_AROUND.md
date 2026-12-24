@@ -35,6 +35,8 @@ minordomo/
 │   ├── setup-env.sh         — Derives runtime env vars from Jenkins credentials
 │   ├── setup-claude.sh      — Deploys agent settings
 │   ├── setup-workspace.sh   — Clones repo, checks out feature/task branches
+│   ├── check-work-needed.py — Pre-launch check: skips Claude when Majordomo has nothing to do
+│   ├── publish-stage.sh     — Publishes a finished stage: one commit, the epic PR, bead updates
 │   ├── notify-failure.py    — Sends SES failure email; always exits 0 (notification failure must not break builds)
 │   └── notify-pr-discord.js — Sends Discord message for each PR URL found in run log; always exits 0
 ├── test/
@@ -67,13 +69,13 @@ The pipeline is fully operational. Key capabilities:
 | GH Issue ingestion | Polls GH Issues → creates Planning Tasks |
 | Planning agent loop | Research, Q&A, spec doc, plan approval spinoff |
 | Task prioritization | Ready promotion, continuity/priority/rank ordering |
-| Worker agents | Branch, implement, open PR; multi-step runs (`minordomo-steps`) execute all stages for an epic in a single Jenkins run |
-| Feature→main PRs | Auto-opened when all Stage tasks are closed; includes doc cleanup |
+| Worker agents | Implement and commit each stage; the job publishes it to the epic's single PR; multi-step runs (`minordomo-steps`) execute all stages for an epic in a single Jenkins run |
+| Feature→main PRs | One per epic; opened as a draft after the first stage, then cleaned up and marked ready when all Stage tasks are closed |
 | Beads coordination | `bd` CLI for task tracking; `bd ready` for task selection |
 | Planning priority guard | Defers planning if higher-priority implementation work is available |
-| PR sync | Closes beads Stage tasks for merged implementation PRs |
+| Idle skip | Majordomo only launches Claude when a GH issue, bead or PR needs action |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
-| Discord PR notifications | Discord message for each PR opened by the pipeline; `discord-webhook-url` Jenkins credential required |
+| Discord PR notifications | Discord message when a PR is opened or marked ready for review; `discord-webhook-url` Jenkins credential required |
 | Stale task sweep | Resets tasks orphaned by Jenkins crashes back to open on a 4-hour schedule |
 | Documentation Librarian | Daily cron job: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 

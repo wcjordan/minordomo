@@ -28,15 +28,19 @@ Unblocked, unclaimed Stage tasks are surfaced by `bd ready`. Majordomo selects a
 
 ### Worker Agent
 
-Workers branch from the current feature branch tip, implement the task, and open a PR to the feature branch. Before implementing the first stage of an Epic, the worker merges the base branch into the feature branch to avoid drift.
+Workers implement each stage as one commit on the feature branch. The worker job pushes it, closes the beads Stage task, and keeps a single draft PR from the feature branch to the base branch. Before implementing the first stage of an Epic, the worker merges the base branch into the feature branch to avoid drift.
 
-### PR Sync
+### Stage Publishing
 
-Majordomo closes the corresponding beads Stage task when implementation PRs are merged.
+After each worker exits, `shared/publish-stage.sh` pushes the stage's commit to the feature branch and closes its beads task. Stages have no PRs of their own; see the branching model in [`WORKFLOWS.md`](WORKFLOWS.md).
+
+### Idle Skip
+
+`shared/check-work-needed.py` runs before each Majordomo run and skips launching Claude when no step has anything to act on.
 
 ### Feature → Main PRs
 
-When all Stage tasks of an Epic are closed, Majordomo opens a feature→main PR. Before doing so, it reviews planning and research documents for context worth preserving, updates general docs as appropriate, then deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch so planning artifacts do not land on the base branch.
+Each Epic has one feature→main PR, opened as a draft after its first stage. When all Stage tasks are closed, Majordomo finalizes it and marks it ready for review. Before doing so, it reviews planning and research documents for context worth preserving, updates general docs as appropriate, then deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch so planning artifacts do not land on the base branch.
 
 ### Beads Task Coordination
 
@@ -44,7 +48,7 @@ When all Stage tasks of an Epic are closed, Majordomo opens a feature→main PR.
 
 ### Stale Task Sweep
 
-A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It detects beads tasks that have been `in_progress` for more than 12 hours and resets them to `open`, covering both worker and planning agent tasks. Tasks with an open PR are skipped — they are actively in review, not orphaned. Before resetting each stale task, the sweep script attempts to post a comment on the associated GitHub Issue explaining the reset; comment failures are logged but do not block the reset. The job exits 0 even when some tasks encounter errors (partial success is better than aborting the sweep).
+A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It detects beads tasks that have been `in_progress` for more than 12 hours and resets them to `open`, covering both worker and planning agent tasks. Tasks with an open PR are skipped — they are actively in review, not orphaned. Stage tasks whose commit already reached the feature branch are closed instead of reset. Before resetting each stale task, the sweep script attempts to post a comment on the associated GitHub Issue explaining the reset; comment failures are logged but do not block the reset. The job exits 0 even when some tasks encounter errors (partial success is better than aborting the sweep).
 
 ### Documentation Librarian
 
@@ -62,10 +66,10 @@ The full step-by-step instructions live in `majordomo/system-prompt.md`. Summary
 
 1. Load config from `shared/config.yaml`
 2. Ingest new GH Issues → create beads Planning Tasks
-3. Sync PR state → close beads Stage tasks for merged implementation PRs
+3. *(removed: the worker job closes Stage tasks)*
 4. Check for open Planning Tasks → launch planning agent (subject to planning priority guard)
 5. Plan Approval Spinoff → create beads Stage tasks from approved spec docs; wire dependency chain
 6. *(reserved)*
 7. *(reserved)*
 8. Select top ready Stage task via `bd ready` → launch worker
-9. Open feature→main PRs for Epics with all Stage tasks closed (includes doc review/cleanup)
+9. Finalize feature→main PRs for Epics with all Stage tasks closed (includes doc review/cleanup)

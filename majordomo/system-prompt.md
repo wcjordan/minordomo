@@ -54,23 +54,30 @@ Run schedule and usage checks. Capture each script's stdout (JSON) and exit code
      emit the run log (status: "success"), and exit 0 — over-quota is expected, not an error.
    - If exit code is 0: record the JSON as the `usage_check` step and continue.
 
+3. Read the pre-run work check from `/tmp/work-check.json` and record it as the `work_check` step.
+   It says why this run was launched; `shared/check-work-needed.py` skips the run entirely when no step
+   has anything to do. Treat it as information only: still execute every step below. `warnings`
+   lists checks that could not be completed.
+
 ---
 
 ### Step 3: Poll GitHub Issues → Create Beads Tasks
 
 For each project in config:
 
-1. Fetch open GH Issues: `gh issue list --repo wcjordan/<repo> --state open --json number,title,body,author,labels,url`
-2. Filter to issues where `author.login` is in `allowed_gh_users`
-3. Skip issues where any label name in `labels[].name` is exactly `backlog` or `skip`. Log a per-issue skip with reason `backlog_or_skip_label`. Do not create a beads task for these issues. Do not apply `beads-ingested` labels to them.
-4. Skip issues that already have the `beads-ingested` label (idempotency gate)
-5. For each new issue:
+1. List the issues that have not been ingested yet:
+   ```bash
+   shared/list-new-issues.sh <repo>
+   ```
+   The script only returns open issues whose author is in `allowed_gh_users`, and leaves out issues labelled `backlog`, `skip` or `beads-ingested` (idempotency gate). Do not create beads tasks for, or label, any issue it leaves out.
+2. If the script fails, log a per-repo error and continue to the next project.
+3. For each entry in `issues`:
    a. Determine priority from the issue's labels using `extract_priority`:
       ```bash
       LABELS_JSON=$(echo "$issue" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['labels']))")
       PRIORITY=$(extract_priority "$LABELS_JSON")
       ```
-      where `issue` is the JSON object from the `gh issue list` output. Defaults to `P2` if no `P0`–`P4` label is found.
+      where `issue` is the JSON object from the script's `issues` array. Defaults to `P2` if no `P0`–`P4` label is found.
    b. Create beads tasks — shell-quote titles to handle spaces and special characters:
       1. Create the Story bead and capture its ID:
          ```bash
@@ -85,9 +92,9 @@ For each project in config:
    c. Apply the `beads-ingested` label: `gh issue edit <number> --repo wcjordan/<repo> --add-label beads-ingested`
 
 Record in the step log:
-- Total issues fetched per repo
-- Issues skipped with reason `backlog_or_skip_label` (backlog/skip label present)
-- Issues skipped (already labelled with `beads-ingested`)
+- Total issues fetched per repo (`total`)
+- Issue numbers skipped with reason `backlog_or_skip_label` (`skipped_label`)
+- Number of issues skipped because they are already ingested (`skipped_ingested`)
 - Issues processed (beads tasks created)
 - Beads task creation errors (per-issue; do not abort the whole step)
 - Any other per-issue errors (log and continue; do not abort the whole step)
@@ -96,36 +103,14 @@ Record in the step log:
 
 ### Step 4: Sync PR Merge Status
 
-Initialize: `tasks_checked = 0`, `beads_tasks_closed = 0`, `task_errors = []`
+⚠️ **Removed.** Stages no longer have their own PRs. The worker job (`shared/publish-stage.sh`) closes each Stage bead when it pushes the stage's commit to the feature branch, and the sweep job closes any it missed.
 
-1. **Query in_progress beads tasks:**
-   ```bash
-   bd list --status=in_progress --json
-   ```
-   Identify Stage tasks: title starts with `"Stage"` (Implementation Tasks).
+Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stage beads are closed by the worker job"}` and continue to Step 5.
 
-2. **Helper: derive EPIC_KEY, GH_ISSUE_NUMBER, and repo from a beads task.** Use `shared/get-story-key.sh <beads_task_id>` — it prints EPIC_KEY on line 1, GH_ISSUE_NUMBER on line 2, and repo on line 3:
-   ```bash
-   { read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } < <(shared/get-story-key.sh "<beads_task_id>")
-   ```
-
-3. **For each Stage task (Implementation Task):**
-   a. Increment `tasks_checked`.
-   b. Derive `repo`, `EPIC_KEY`, and GH Issue number using the helper from step 2.
-   c. Check whether the task's PR has been merged:
-      ```bash
-      shared/check-pr-merged.sh <repo> <EPIC_KEY> <beads_task_id>
-      ```
-   d. If the script exits 0 (PR was merged):
-      - Close the beads subtask: `shared/beads-write.sh close "<beads_task_id>"`.
-      - On success: increment `beads_tasks_closed`.
-      - On any per-task error: append to `task_errors` and continue.
-
-5. **Log step result:**
-   ```json
-   {"step": "sync_pr_merge_status", "status": "ok", "tasks_checked": <N>, "beads_tasks_closed": <N>}
-   ```
-   Append any entries from `task_errors` to the top-level `errors` array.
+**Helper used by later steps — derive EPIC_KEY, GH_ISSUE_NUMBER, and repo from a beads task.** Use `shared/get-story-key.sh <beads_task_id>` — it prints EPIC_KEY on line 1, GH_ISSUE_NUMBER on line 2, and repo on line 3:
+```bash
+{ read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } < <(shared/get-story-key.sh "<beads_task_id>")
+```
 
 ---
 
@@ -295,9 +280,11 @@ Log `{"step": "promote_tasks", "status": "skipped", "message": "replaced by bead
 
 ---
 
-### Step 9: Open Feature → Main PRs for Completed Stories
+### Step 9: Finalize Feature → Main PRs for Completed Stories
 
-Initialize: `epics_checked = 0`, `prs_opened = 0`, `epics_skipped = 0`, `epic_errors = []`, `opened_pr_urls = []`
+Each epic has one PR from its feature branch to the base branch. The worker job opens it as a draft after the first stage, and every stage adds one commit. When all stages are done, this step removes the planning docs, writes the final title and description, and marks the PR ready for review.
+
+Initialize: `epics_checked = 0`, `prs_finalized = 0`, `epics_skipped = 0`, `epic_errors = []`, `opened_pr_urls = []`, `ready_pr_urls = []`
 
 1. **Query Story beads:**
    ```bash
@@ -315,21 +302,19 @@ Initialize: `epics_checked = 0`, `prs_opened = 0`, `epics_skipped = 0`, `epic_er
    d. **Skip — no Stage tasks:** If the Stage task list is empty, increment `epics_skipped` (reason: `"no_impl_tasks"`) and continue to the next Story.
    > **Note:** A Stage task is considered incomplete if its status is `open`, `in_progress`, or `blocked`. Only `closed` tasks count as done.
    e. **Skip — incomplete:** If any Stage task status is not `"closed"`, increment `epics_skipped` (reason: `"impl_tasks_not_done"`) and continue to the next Story.
-   f. **Skip — open task PRs:**
+   f. **Check the PR state:**
       ```bash
-      shared/check-open-task-prs.sh "<repo>" "<EPIC_KEY>"
+      shared/epic-pr-state.sh "<repo>" "<base_branch>" "<EPIC_KEY>"
       ```
-      If the script exits 0 (open `task/` PR found), increment `epics_skipped` (reason: `"task_prs_unmerged"`) and continue to the next Story.
-   g. **Skip — PR exists:**
-      ```bash
-      gh pr list --repo wcjordan/<repo> --base <base_branch> --head feature/<EPIC_KEY> --state all --json number
-      ```
-      If the returned JSON array is non-empty, increment `epics_skipped` (reason: `"pr_already_open"`) and continue to the next Story.
-   h. **Extract GH Issue description:** Fetch the GH Issue body for the "what and why" narrative:
+      Prints `{"state", "number", "url"}`. Act on `state`:
+      - `in_progress` (the usual case) or `none` (the worker job could not open the draft): continue with the sub-steps below.
+      - `ready`: increment `epics_skipped` (reason: `"pr_awaiting_review"`) and continue to the next Story.
+      - `merged` or `closed`: increment `epics_skipped` (reason: `"pr_merged"` or `"pr_closed"`) and continue to the next Story. Step 10 handles merged PRs.
+   g. **Extract GH Issue description:** Fetch the GH Issue body for the "what and why" narrative:
       ```bash
       gh issue view "$GH_ISSUE_NUMBER" --repo "wcjordan/<repo>" --json body
       ```
-   i. **Delete planning and research docs from the feature branch:** Clean up planning artifacts before opening the PR so they do not land on the base branch when the PR is squash-merged. After this sub-step, `/tmp/spinoff-<EPIC_KEY>` is guaranteed to exist, which also satisfies the precondition for step j.
+   h. **Delete planning and research docs from the feature branch:** Clean up planning artifacts before finalizing the PR so they do not land on the base branch when the PR is squash-merged. After this sub-step, `/tmp/spinoff-<EPIC_KEY>` is guaranteed to exist, which also satisfies the precondition for step i.
 
       **1. Ensure `/tmp/spinoff-<EPIC_KEY>` is ready.** If the directory does not exist (e.g. this container did not run Step 6), clone it:
       ```bash
@@ -360,15 +345,15 @@ Initialize: `epics_checked = 0`, `prs_opened = 0`, `epics_skipped = 0`, `epic_er
       ```
       If `git diff --cached --quiet` exits zero (nothing staged), skip the commit and continue.
 
-      **5. On any error** in this sub-step (clone, checkout, push, or unexpected failure): append a per-Epic error to `epic_errors`, increment `epics_skipped`, and continue to the next Story (do not open a PR for a branch in an uncertain state).
+      **5. On any error** in this sub-step (clone, checkout, push, or unexpected failure): append a per-Epic error to `epic_errors`, increment `epics_skipped`, and continue to the next Story (leave the PR a draft while the branch is in an uncertain state).
 
-   j. **Read commit messages from the feature branch:** Run:
+   i. **Read commit messages from the feature branch:** Run:
       ```bash
       git -C /tmp/spinoff-<EPIC_KEY> log <base_branch>..feature/<EPIC_KEY> --format="%s%n%b" --no-merges
       ```
       Collect the output as implementation context — commit messages capture what was actually built, trade-offs made, and edge cases handled.
-   k. **Collect task summaries from beads:** For each Stage task (from step 2c), strip the `"Stage N: "` prefix from its title to get the one-line task summary. Use the beads task order (dependency chain order) as the task ordering.
-   l. **Build PR title and body** — these will become the squash-merge commit subject and body when the PR is merged, so write them as a good commit message: the title is the one-line subject (imperative mood, ≤72 chars, no trailing period) and the body explains what and why at a level useful to someone reading `git log` months later.
+   j. **Collect task summaries from beads:** For each Stage task (from step 2c), strip the `"Stage N: "` prefix from its title to get the one-line task summary. Use the beads task order (dependency chain order) as the task ordering.
+   k. **Build PR title and body** — these will become the squash-merge commit subject and body when the PR is merged, so write them as a good commit message: the title is the one-line subject (imperative mood, ≤72 chars, no trailing period) and the body explains what and why at a level useful to someone reading `git log` months later.
       - **PR title:** Rewrite the GH Issue title as an imperative-mood commit subject line (e.g. "Add X", "Implement Y") rather than using it verbatim if it reads as a noun phrase.
       - **PR body:**
       ```
@@ -382,25 +367,20 @@ Initialize: `epics_checked = 0`, `prs_opened = 0`, `epics_skipped = 0`, `epic_er
 
       <bullet list: one `- **<title>:** <one-line summary>` line per Stage task, in dependency-chain order>
       ```
-   m. **Open PR:**
+   l. **Finalize the PR.** Write the body to a file such as `/tmp/pr-body-<EPIC_KEY>.md`, then:
       ```bash
-      gh pr create \
-        --repo wcjordan/<repo> \
-        --base <base_branch> \
-        --head feature/<EPIC_KEY> \
-        --title "<PR title>" \
-        --body "<PR body>"
+      shared/finalize-epic-pr.sh "<repo>" "<base_branch>" "<EPIC_KEY>" "<PR title>" "<body file>"
       ```
-      Capture stdout, append the PR URL to `opened_pr_urls`, and log the PR URL.
-   n. Increment `prs_opened`.
+      The script updates the existing PR and marks it ready, or opens one if none exists. It prints `ready <url>` or `opened <url>`: append the URL to `ready_pr_urls` or `opened_pr_urls` accordingly.
+   m. Increment `prs_finalized`.
 
 3. **Log step result:**
    ```json
-   {"step": "check_story_completion", "status": "ok", "epics_checked": <N>, "prs_opened": <N>, "epics_skipped": <N>, "pr_urls": <opened_pr_urls>}
+   {"step": "check_story_completion", "status": "ok", "epics_checked": <N>, "prs_finalized": <N>, "epics_skipped": <N>, "pr_urls": <opened_pr_urls>, "ready_pr_urls": <ready_pr_urls>}
    ```
    Append any entries from `epic_errors` to the top-level `errors` array.
 
-On any per-Story error that prevents PR opening: append to `epic_errors`, increment `epics_skipped`, and continue (do not abort the step).
+On any per-Story error that prevents finalizing the PR: append to `epic_errors`, increment `epics_skipped`, and continue (do not abort the step).
 
 ---
 
@@ -462,13 +442,14 @@ At the end of each run, emit a single JSON object to stdout:
     {"step": "load_config", "status": "ok", "message": "loaded 1 user, 4 projects"},
     {"step": "schedule_check", "status": "ok", "action": "proceed"},
     {"step": "usage_check", "status": "ok", "action": "proceed"},
+    {"step": "work_check", "status": "ok", "action": "proceed", "reasons": ["new issue minordomo#12"]},
     {"step": "poll_gh_issues", "status": "ok", "issues_processed": 0},
-    {"step": "sync_pr_merge_status", "status": "ok", "tasks_checked": 0, "beads_tasks_closed": 0},
+    {"step": "sync_pr_merge_status", "status": "skipped", "message": "stage beads are closed by the worker job"},
     {"step": "eval_planning_tasks", "status": "ok", "planning_agent_launched": false},
     {"step": "create_impl_tasks", "status": "ok", "approved_tasks_processed": 0, "implementation_tasks_created": 0, "beads_subtasks_created": 0},
     {"step": "promote_tasks", "status": "skipped", "message": "replaced by beads dependency graph"},
     {"step": "launch_worker", "status": "ok", "worker_launched": false, "message": "no Ready tasks found"},
-    {"step": "check_story_completion", "status": "ok", "epics_checked": 0, "prs_opened": 0, "epics_skipped": 0, "pr_urls": []},
+    {"step": "check_story_completion", "status": "ok", "epics_checked": 0, "prs_finalized": 0, "epics_skipped": 0, "pr_urls": [], "ready_pr_urls": []},
     {"step": "close_completed_epics", "status": "ok", "epics_checked": 0, "epics_closed": 0, "epics_skipped": 0}
   ],
   "errors": []

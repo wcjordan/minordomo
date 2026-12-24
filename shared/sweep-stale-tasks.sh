@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Sweeps stale in-progress beads tasks back to open.
 # A task is stale if started_at is more than 12 hours ago and it has no open PR.
+# A Stage task whose commit is already on the feature branch is closed instead: its job died between
+# pushing the stage and closing the bead.
 # Usage: shared/sweep-stale-tasks.sh
 # Exits 0 always (partial success is better than aborting the sweep).
 
@@ -46,6 +48,7 @@ for task in tasks:
 ") || TASK_IDS=""
 
 swept_count=0
+closed_count=0
 comment_errors=0
 
 while IFS= read -r task_id; do
@@ -85,6 +88,22 @@ while IFS= read -r task_id; do
         continue
     fi
 
+    # Step 4c: Close Stage tasks that were already published. If GitHub can't be read, leave the
+    # task for the next sweep rather than risk implementing the stage twice.
+    pushed_exit=0
+    "${SCRIPT_DIR}/check-stage-pushed.sh" "$repo" "$epic_key" "$task_id" || pushed_exit=$?
+    if [ "$pushed_exit" -eq 0 ]; then
+        if "${SCRIPT_DIR}/beads-write.sh" close "$task_id" 2>/dev/null; then
+            closed_count=$((closed_count + 1))
+        else
+            echo "ERROR: Failed to close task ${task_id}" >&2
+        fi
+        continue
+    elif [ "$pushed_exit" -ne 1 ]; then
+        echo "ERROR: Could not check the feature branch for task ${task_id}; skipping" >&2
+        continue
+    fi
+
     # Step 5a: Post comment on GH issue before resetting; failure does not block reset.
     utc_ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
     comment_body="Sweep job reset this task to \`open\` at \`${utc_ts}\`. It had been \`in_progress\` for more than 12 hours — likely due to a Jenkins container crash. Majordomo will re-queue it on the next run."
@@ -105,5 +124,8 @@ while IFS= read -r task_id; do
 
 done <<< "$TASK_IDS"
 
+if [ "$closed_count" -gt 0 ]; then
+    echo "Closed ${closed_count} already-published stage task(s)."
+fi
 echo "Swept ${swept_count} stale task(s) to open (${comment_errors} comment errors)."
 exit 0

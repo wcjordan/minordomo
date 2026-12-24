@@ -23,7 +23,7 @@ Plan tasks live entirely in beads and are identified by the `Plan:` title prefix
 
 ### Story
 
-Story beads are container beads — they do not move through a status lifecycle. A Story bead is created `open` by Majordomo (Step 3) when a GH Issue is ingested and remains `open` throughout all planning and implementation work beneath it. Majordomo polls open Story beads (Step 9) to detect when all Stage children are closed and then opens the feature → base PR.
+Story beads are container beads — they do not move through a status lifecycle. A Story bead is created `open` by Majordomo (Step 3) when a GH Issue is ingested and remains `open` throughout all planning and implementation work beneath it. Majordomo polls open Story beads (Step 9) to detect when all Stage children are closed and then finalizes the feature → base PR. The Story bead is closed (Step 10) after that PR merges.
 
 ### Stage (Implementation Task)
 
@@ -37,8 +37,8 @@ open → in_progress → closed
 |---|---|
 | open | Created by Majordomo (Step 6) when the Plan bead is approved; no blockers remain |
 | blocked | Earlier Stage sibling is not yet closed; `bd ready` excludes this task |
-| in_progress | Claimed by Majordomo (Step 8) just before launching the worker; in multi-step runs, also means awaiting PR review for stages completed earlier in the same run |
-| closed | Worker's PR was merged; Majordomo transitions on next run (Step 4) |
+| in_progress | Claimed by Majordomo (Step 8) just before launching the worker, or by the worker job when it reaches this stage |
+| closed | The stage's commit was pushed to the feature branch by the worker job (`shared/publish-stage.sh`) |
 
 If the worker hits a blocker requiring human input, it applies the `needs-input` label to the GH Issue and moves the Stage bead back to `open` so it can be re-claimed once the human resolves the blocker. Stage tasks are identified by the `Stage N:` title prefix.
 
@@ -52,19 +52,20 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 <base_branch> (bootstrap by default)
 └── feature/story-bead-id        (Epic/Story branch)
     ├── task/story-bead-id.0     (planning task; spec doc PR → feature/story-bead-id)
-    ├── task/story-bead-id.1     (impl stage 1; PR → feature/story-bead-id)
-    │   └── task/story-bead-id.2 (impl stage 2; PR → task/story-bead-id.1)
-    │       └── task/story-bead-id.3 (impl stage 3; PR → task/story-bead-id.2)
+    ├── commit: stage 1          (draft PR feature/story-bead-id → base opened here)
+    ├── commit: stage 2
+    └── commit: stage 3
 ```
 
-- **Feature branch** — created by the planning agent; holds the spec doc (`docs/planning/story-bead-id-spec.md`) during implementation; spec is deleted from the feature branch before the feature→main PR is opened
-- **Task branches** — created at launch time; named `task/<ticket-id>`
-  - Stage 1 branches from the current feature branch tip
-  - Stages 2+ branch from the previous stage's task branch (`task/<prev-id>`), forming a stacked chain
-- **task → feature/task PRs** — opened by the agent on completion; reviewed and merged by human; Stage 1 targets the feature branch, Stage 2+ target the previous stage's task branch
-- **feature → base PRs** — opened by Majordomo when all Stage tasks of an Epic are closed; reviewed and merged by human
+- **Feature branch** — created by the planning agent; holds the spec doc (`docs/planning/story-bead-id-spec.md`) during implementation; the spec is deleted before the PR is marked ready
+- **Task branches** — used by planning tasks only; named `task/<ticket-id>`
+- **task → feature PR** — the plan PR; merging it approves the plan
+- **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are closed, Majordomo (Step 9) cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
+- **Partial branches** — `partial/<ticket-id>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
 
-Agents never pre-create branches. The `minordomo-steps` job runs all stages in a single Jenkins run, stacking each stage's branch on the previous one so each PR shows only that stage's diff when reviewed in order.
+Workers commit locally and never push. After each worker exits, `shared/publish-stage.sh` checks that it succeeded, folds its commits into one (tagged with a `Beads-Task: <ticket-id>` trailer), pushes the feature branch, claims the next stage, and closes this one. If a stage fails, the run stops there; because finished stages are already closed, a later run resumes at the failed stage. If new commits were pushed to the feature branch while a stage ran, its commit is rebased onto them; if they conflict, the stage fails.
+
+Repos that only allow squash merges get one commit per epic on the base branch; the per-stage commits are for reviewing the PR.
 
 ---
 
@@ -74,9 +75,26 @@ The implementation plan lives as a markdown file on the feature branch (`docs/pl
 
 Stage ordering is determined by the beads dependency chain wired by Majordomo during Plan Approval Spinoff (Step 6k); each stage N depends on stage N−1.
 
-When a stage's implementation reveals necessary changes to the plan, the spec doc is updated and included in that stage's PR. In multi-step runs, the next stage's branch is stacked on the previous stage's task branch, so spec updates arrive via the stacked merge chain rather than directly from the feature branch.
+When a stage's implementation reveals necessary changes to the plan, the spec doc is updated and included in that stage's commit, so later stages pick it up from the feature branch.
 
-Before opening the feature→main PR (Step 9), Majordomo first reviews the planning and research documents for context worth preserving, updating general docs (README.md, CLAUDE.md, GETTING_AROUND.md, and others) as appropriate. After updating docs, it deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch. Planning and research artifacts do not land on the base branch.
+Before marking the feature→main PR ready (Step 9), Majordomo first reviews the planning and research documents for context worth preserving, updating general docs (README.md, CLAUDE.md, GETTING_AROUND.md, and others) as appropriate. After updating docs, it deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch. Planning and research artifacts do not land on the base branch.
+
+---
+
+## When Majordomo Runs
+
+The Majordomo job runs every 30 minutes, but only launches Claude when there is something to do. `shared/check-work-needed.py` checks GitHub and beads for the conditions each step acts on:
+
+| Condition | Step |
+|---|---|
+| A GH issue has not been ingested | 3 |
+| A Plan bead can be launched (open, no `needs-input`, not deferred by the priority guard) | 5 |
+| The PR of an in-progress Plan bead was merged | 6 |
+| A Stage bead can be launched (ready, no `needs-input`, no sibling in progress) | 8 |
+| All of a Story's stages are closed and its PR is missing or not finalized | 9 |
+| All of a Story's stages are closed and its PR was merged | 10 |
+
+Work that is waiting on a human (a PR to review, a `needs-input` label) does not launch Claude. If a check fails, Claude is launched anyway so the problem is reported.
 
 ---
 

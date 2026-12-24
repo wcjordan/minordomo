@@ -55,16 +55,16 @@ If outside the allowed window → log decision, exit 0 without launching any age
 
 If implementation of a stage reveals necessary changes to the plan:
 - Worker updates the spec doc (`docs/planning/<EPIC_KEY>-spec.md`) in place
-- Updated spec doc is included in the PR against the feature branch
-- Next stage worker branches from the updated feature branch tip, picking up the revised spec automatically
-- Note: the spec doc is present on the feature branch throughout implementation and is deleted by Majordomo (Step 9) before the feature→main PR is opened — spec evolution happens before that point
+- Updated spec doc is included in the stage's commit on the feature branch
+- The next stage starts from the updated feature branch tip, picking up the revised spec automatically
+- Note: the spec doc is present on the feature branch throughout implementation and is deleted by Majordomo (Step 9) before the feature→main PR is marked ready — spec evolution happens before that point
 
-This already works mechanically (workers branch from feature tip and read the spec); this work is about making it an explicit documented behavior with test coverage, and ensuring the worker's system prompt instructs it to do so.
+This already works mechanically (workers start from the feature branch tip and read the spec); this work is about making it an explicit documented behavior with test coverage, and ensuring the worker's system prompt instructs it to do so.
 
 ### Acceptance Criteria
 
 - Worker system prompt explicitly instructs the agent to update the spec doc when the plan changes during implementation
-- The PR description notes when the spec was updated and summarizes what changed
+- The commit message notes when the spec was updated and summarizes what changed
 - A test or dry-run validates the spec-update path
 
 ---
@@ -93,7 +93,7 @@ If the Jenkins job itself crashes, the worker cannot self-recover. A dedicated s
 
 ### Partial / Silent Failure
 
-For failures not caught by the sweep job (e.g. worker completes and opens a PR but the implementation is incorrect):
+For failures not caught by the sweep job (e.g. worker completes a stage but the implementation is incorrect):
 - CI runs on the PR and surfaces test failures
 - Human PR review catches behavioral issues
 - Human closes the PR with feedback, resets ticket to **Ready** or **Needs Input** as appropriate
@@ -107,8 +107,8 @@ Same principles apply to the planning agent:
 
 ### Acceptance Criteria
 
-- Worker system prompt instructs the agent to commit and push any completed work before exiting on crash or blocker
-- Worker resets beads task to **open** or applies needs-input (never leaves it **in_progress**) on any exit that isn't a clean PR open
+- Worker system prompt instructs the agent to save any completed work to a `partial/` branch before exiting on crash or blocker
+- Worker resets beads task to **open** or applies needs-input (never leaves it **in_progress**) on any exit that isn't a completed stage
 - A sweep Jenkins job exists, runs on a schedule, finds stale **In Progress** tasks (>12 hours), resets them to **Ready**, and posts a comment
 - Planning agent failure handling mirrors worker failure handling
 

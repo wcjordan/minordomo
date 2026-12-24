@@ -192,3 +192,18 @@ BATSEOF
     [ "$(grep -cF "pull/9" "$TMPOUT")" -eq 1 ]
     rm -f "$TMPOUT"
 }
+
+@test "announces ready_pr_urls as ready for review" {
+    TMPLOG="$(mktemp)"
+    TMPOUT="$(mktemp)"
+    echo '{"status": "success", "steps": [{"step": "check_story_completion", "pr_urls": [], "ready_pr_urls": ["https://github.com/example/repo/pull/70"]}], "errors": []}' > "$TMPLOG"
+    run env DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/test-token" \
+        DISCORD_SEND_SCRIPT="$DISCORD_SEND_STUB" \
+        DISCORD_STUB_OUT="$TMPOUT" \
+        node "$SCRIPT" "$TMPLOG"
+    rm -f "$TMPLOG"
+    [ "$status" -eq 0 ]
+    grep -qF "PR ready for review: https://github.com/example/repo/pull/70" "$TMPOUT"
+    ! grep -qF "New PR opened" "$TMPOUT"
+    rm -f "$TMPOUT"
+}

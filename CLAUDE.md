@@ -44,7 +44,7 @@ Every agent container sources `shared/bootstrap.sh <mode>` before invoking `clau
 
 1. `shared/setup-env.sh` — derives `GH_TOKEN`, `JENKINS_USERNAME`, `BASE_BRANCH` from Jenkins-injected credentials
 2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json`
-3. `shared/setup-workspace.sh <mode>` — clones the target repo, checks out or creates feature/task branches (planning agent and worker only; not Majordomo)
+3. `shared/setup-workspace.sh <mode>` — clones the target repo and checks out the feature branch (worker) or a task branch (planning agent); not used by Majordomo
 
 ---
 
@@ -120,12 +120,13 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 
 ## Hard Rules for All Agents
 
-- **Never merge PRs directly.** Workers and Majordomo open PRs; humans merge them.
+- **Never merge PRs directly.** The pipeline opens PRs; humans merge them.
 - **Never force-push.** The deny list blocks this; do not attempt workarounds.
-- Workers branch from the previous stage's task branch in multi-step runs (`minordomo-steps`), forming a stacked chain where each PR shows only that stage's diff. Stage 1 branches from the feature branch tip; Stages 2+ branch from the previous task branch (`task/<prev-id>`). Single-stage manual runs (`minordomo-step`) still branch from the feature branch tip.
+- **One PR per epic.** Each stage is one commit on the feature branch, and the feature branch has a single PR to the base branch. The Jenkins job (`shared/publish-stage.sh`), not the worker, folds the stage into one commit, pushes it, opens the draft PR after the first stage, and closes the Stage bead. Majordomo Step 9 removes the planning docs and marks the PR ready once all stages are done. Work from a failed stage is saved to a `partial/<task-id>-<sha>` branch.
 - Spec docs land on feature branches only via merged PRs from planning agent task branches.
+- **Keep `shared/check-work-needed.py` in sync with Majordomo's steps.** It runs before Majordomo and skips launching Claude when no step has anything to do. A new or changed step that isn't reflected there may never run.
 - **Put deterministic commands in shared scripts, not inline in `system-prompt.md`.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps system prompts readable and commands testable.
-- **Workers must never close their own beads task.** After opening a PR, leave the task `in_progress`. Majordomo's `sync_pr_merge_status` step (Step 4) detects the merged PR via `check-pr-merged.sh` and closes the task. Running `bd close` or `beads-write.sh close` on the active task before the PR is merged causes the task to disappear from Majordomo's in-progress view and breaks the lifecycle. `shared/pre-bash-guard.sh` enforces this when `AGENT_ROLE=worker` or `AGENT_ROLE=planning`.
+- **Agents must never close their own beads task.** Workers also never push: they commit locally and leave the task `in_progress`, and `shared/publish-stage.sh` pushes the commit and closes the bead. Closing it earlier would let the next stage start without this one. Plan beads are closed by Majordomo Step 6 after the plan PR merges. `shared/pre-bash-guard.sh` checks for `bd close` when `AGENT_ROLE` is `worker` or `planning`, and for `git push` when it is `worker`.
 
 ---
 

@@ -2,7 +2,7 @@
 # Shared workspace setup for majordomo agents.
 # Source from an agent-specific wrapper — do not source directly.
 # Usage: source shared/setup-workspace.sh <mode>
-#   worker   — feature branch must exist; always creates a fresh task branch
+#   worker   — feature branch must exist; checks it out (stages are commits on the feature branch)
 #   planning — creates feature branch if missing; resumes task branch if it exists
 #
 # Requires: BEADS_TASK_ID, GH_TOKEN, BASE_BRANCH env vars
@@ -77,7 +77,7 @@ else
 
     # Detect if this is the first implementation task of the Epic.
     # Check whether any sibling stage beads are already closed — if none, this is the first task
-    # and we merge the base branch to pick up the latest changes before creating the task branch.
+    # and we merge the base branch to pick up the latest changes before starting.
     CLOSED_SIBLINGS=0
     if [ -n "$PARENT_ID" ]; then
         CLOSED_SIBLINGS=$(bd list --parent "$PARENT_ID" --status=closed --json 2>/dev/null \
@@ -97,11 +97,10 @@ print(len(stage_tasks))
     fi
 fi
 
-# Task branch: planning resumes an existing branch because the Needs Input cycle re-triggers
-# it on the same task (research notes from the first run must survive). Workers have no
-# re-run cycle yet — each Implementation Task is expected to complete in one shot — so
-# always creating fresh keeps things simple. If worker re-runs are added later, resume
-# logic will need to be introduced here.
+# Task branch (planning only): resume an existing branch because the Needs Input cycle re-triggers
+# planning on the same task (research notes from the first run must survive). Workers stay on the
+# feature branch: publish-stage.sh turns each stage into one commit there, and work from a failed
+# stage goes to a partial/ branch instead, so a retry always starts clean.
 if [[ "$MODE" == "planning" ]]; then
     if git ls-remote --exit-code origin "task/${BEADS_TASK_ID}" > /dev/null 2>&1; then
         git checkout "task/${BEADS_TASK_ID}"
@@ -109,6 +108,4 @@ if [[ "$MODE" == "planning" ]]; then
     else
         git checkout -b "task/${BEADS_TASK_ID}"
     fi
-else
-    git checkout -b "task/${BEADS_TASK_ID}"
 fi
