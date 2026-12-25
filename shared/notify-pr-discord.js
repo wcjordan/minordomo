@@ -67,21 +67,12 @@ if (runLogs.length === 0) {
 
 // Set dedupes a URL that appears in more than one place (e.g. a code block
 // that is also echoed as a compact line).
-const prUrlSet = new Set();
 // PRs that were opened earlier as drafts and are now ready for review.
 const readyUrlSet = new Set();
 for (const runLog of runLogs) {
   if (!Array.isArray(runLog.steps)) continue;
   for (const step of runLog.steps) {
     if (!step || typeof step !== 'object') continue;
-    if (typeof step.pr_url === 'string' && step.pr_url) {
-      prUrlSet.add(step.pr_url);
-    }
-    if (Array.isArray(step.pr_urls)) {
-      for (const url of step.pr_urls) {
-        if (typeof url === 'string' && url) prUrlSet.add(url);
-      }
-    }
     if (Array.isArray(step.ready_pr_urls)) {
       for (const url of step.ready_pr_urls) {
         if (typeof url === 'string' && url) readyUrlSet.add(url);
@@ -90,7 +81,6 @@ for (const runLog of runLogs) {
   }
 }
 const messages = [
-  ...[...prUrlSet].map((url) => `New PR opened: ${url}`),
   ...[...readyUrlSet].map((url) => `PR ready for review: ${url}`),
 ];
 

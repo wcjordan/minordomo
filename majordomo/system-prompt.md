@@ -284,7 +284,7 @@ Log `{"step": "promote_tasks", "status": "skipped", "message": "replaced by bead
 
 Each epic has one PR from its feature branch to the base branch. The worker job opens it as a draft after the first stage, and every stage adds one commit. When all stages are done, this step removes the planning docs, writes the final title and description, and marks the PR ready for review.
 
-Initialize: `epics_checked = 0`, `prs_finalized = 0`, `epics_skipped = 0`, `epic_errors = []`, `opened_pr_urls = []`, `ready_pr_urls = []`
+Initialize: `epics_checked = 0`, `prs_finalized = 0`, `epics_skipped = 0`, `epic_errors = []`, `ready_pr_urls = []`
 
 1. **Query Story beads:**
    ```bash
@@ -363,12 +363,12 @@ Initialize: `epics_checked = 0`, `prs_finalized = 0`, `epics_skipped = 0`, `epic
       ```bash
       shared/finalize-epic-pr.sh "<repo>" "<base_branch>" "<EPIC_KEY>" "<PR title>" "<body file>"
       ```
-      The script updates the existing PR and marks it ready, or opens one if none exists. It prints `ready <url>` or `opened <url>`: append the URL to `ready_pr_urls` or `opened_pr_urls` accordingly.
+      The script updates the existing PR and marks it ready, or opens one if none exists. It always prints `ready <url>` or `opened <url>` (the latter is now unreachable but accepted for robustness): append the URL to `ready_pr_urls` regardless.
    m. Increment `prs_finalized`.
 
 3. **Log step result:**
    ```json
-   {"step": "check_story_completion", "status": "ok", "epics_checked": <N>, "prs_finalized": <N>, "epics_skipped": <N>, "pr_urls": <opened_pr_urls>, "ready_pr_urls": <ready_pr_urls>}
+   {"step": "check_story_completion", "status": "ok", "epics_checked": <N>, "prs_finalized": <N>, "epics_skipped": <N>, "ready_pr_urls": <ready_pr_urls>}
    ```
    Append any entries from `epic_errors` to the top-level `errors` array.
 
@@ -441,7 +441,7 @@ At the end of each run, emit a single JSON object to stdout:
     {"step": "create_impl_tasks", "status": "ok", "approved_tasks_processed": 0, "implementation_tasks_created": 0, "beads_subtasks_created": 0},
     {"step": "promote_tasks", "status": "skipped", "message": "replaced by beads dependency graph"},
     {"step": "launch_worker", "status": "ok", "worker_launched": false, "message": "no Ready tasks found"},
-    {"step": "check_story_completion", "status": "ok", "epics_checked": 0, "prs_finalized": 0, "epics_skipped": 0, "pr_urls": [], "ready_pr_urls": []},
+    {"step": "check_story_completion", "status": "ok", "epics_checked": 0, "prs_finalized": 0, "epics_skipped": 0, "ready_pr_urls": []},
     {"step": "close_completed_epics", "status": "ok", "epics_checked": 0, "epics_closed": 0, "epics_skipped": 0}
   ],
   "errors": []
