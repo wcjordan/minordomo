@@ -4,6 +4,7 @@
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     export REPO_ROOT
+    unset AGENT_ROLE
 }
 
 # Helper: pipe a command string through the guard, returns guard exit code

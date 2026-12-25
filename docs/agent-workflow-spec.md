@@ -28,11 +28,11 @@ Unblocked, unclaimed Stage tasks are surfaced by `bd ready`. Majordomo selects a
 
 ### Worker Agent
 
-Workers implement each stage as one commit on the feature branch. The worker job pushes it, closes the beads Stage task, and keeps a single draft PR from the feature branch to the base branch. Before implementing the first stage of an Epic, the worker merges the base branch into the feature branch to avoid drift.
+Workers implement each stage as one or more commits on the feature branch and leave the task `in_progress`. `shared/publish-stage.sh` folds those commits into one, pushes it to the feature branch, closes the Stage bead, and keeps a single draft PR from the feature branch to the base branch. Before implementing the first stage of an Epic, the worker merges the base branch into the feature branch to avoid drift.
 
 ### Stage Publishing
 
-After each worker exits, `shared/publish-stage.sh` pushes the stage's commit to the feature branch and closes its beads task. Stages have no PRs of their own; see the branching model in [`WORKFLOWS.md`](WORKFLOWS.md).
+After each worker exits, `shared/publish-stage.sh` folds the worker's commits into one, pushes it to the feature branch, and closes its beads task. Stages have no PRs of their own; see the branching model in [`WORKFLOWS.md`](WORKFLOWS.md).
 
 ### Idle Skip
 
@@ -60,16 +60,17 @@ A dedicated Jenkins pipeline (`minordomo-librarian/Jenkinsfile`) runs daily on a
 
 ---
 
-## Majordomo Run Sequence (Steps 1–9)
+## Majordomo Run Sequence (Steps 1–10)
 
 The full step-by-step instructions live in `majordomo/system-prompt.md`. Summary:
 
 1. Load config from `shared/config.yaml`
-2. Ingest new GH Issues → create beads Planning Tasks
-3. *(removed: the worker job closes Stage tasks)*
-4. Check for open Planning Tasks → launch planning agent (subject to planning priority guard)
-5. Plan Approval Spinoff → create beads Stage tasks from approved spec docs; wire dependency chain
-6. *(reserved)*
-7. *(reserved)*
-8. Select top ready Stage task via `bd ready` → launch worker
+2. Check schedule and usage limits
+3. Poll GitHub Issues → create beads Planning Tasks
+4. *(skipped: stage beads are closed by the worker job)*
+5. Evaluate Planning Tasks → launch planning agent if applicable (subject to planning priority guard)
+6. Plan Approval Spinoff → create beads Stage tasks from approved spec docs; wire dependency chain
+7. *(skipped: replaced by beads dependency graph)*
+8. Launch worker for top ready Stage task via `bd ready`
 9. Finalize feature→main PRs for Epics with all Stage tasks closed (includes doc review/cleanup)
+10. Close completed Epics after feature PR merges
