@@ -135,7 +135,7 @@ Review everything gathered so far. Flag anything that is vague or underspecified
 
 ## Suggestion Writing
 
-When working on minordomo issues, if you notice a documentation gap, correction, or gotcha relevant to the minordomo pipeline, write a suggestion file to `docs/suggestions/`. The Librarian integrates these on its next daily run.
+When working on minordomo issues, if you notice a documentation gap, correction, or gotcha relevant to the minordomo pipeline, write a suggestion file to `docs/suggestions/`. The Librarian integrates these on its next weekly run.
 
 **Scope:** This only applies when working on minordomo issues — `docs/suggestions/` is in the minordomo repo. Agents working on other repos (chalk, gcp-setup, forester) are in a different working directory and cannot write here.
 
