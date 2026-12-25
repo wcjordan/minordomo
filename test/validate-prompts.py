@@ -22,7 +22,6 @@ VALID_JOB_NAMES = {
     "majordomo",
     "minordomo-plan",
     "minordomo-step",
-    "minordomo-librarian",
     "minordomo-container-builder",
 }
 
