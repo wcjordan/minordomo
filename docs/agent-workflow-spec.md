@@ -20,7 +20,7 @@ Majordomo identifies open Plan beads tasks and triggers the planning agent Jenki
 
 ### Plan Approval Spinoff
 
-When a Plan bead is approved (spec PR merged), Majordomo reads the spec doc from the feature branch and creates one beads Stage task per `## Stage N:` section. Tasks are created in stage order and wired with blocking dependencies (stage N depends on N−1) so `bd ready` surfaces them in sequence.
+When a Plan bead is approved (spec PR merged), Majordomo runs `shared/create-stage-beads.py` on the spec doc from the feature branch, which creates one beads Stage task per `## Stage N:` section. Tasks are created in stage order and wired with blocking dependencies (stage N depends on N−1) so `bd ready` surfaces them in sequence. After the run, `shared/check-bead-titles.py` fails the build if any unfinished bead has a title the pipeline can't recognize.
 
 ### Task Prioritization & Worker Selection
 

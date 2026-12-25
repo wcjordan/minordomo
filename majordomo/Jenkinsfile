@@ -92,6 +92,10 @@ pipeline {
                         # Write the report before the beads sync so a failed push
                         # still leaves a run log for the PR notification in post.
                         python3 shared/report-token-usage.py /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
+
+                        # Fail the build if a bead has a title later jobs can't find. The result is a
+                        # run log of its own, which check-run-errors.py picks up in post.
+                        { echo; python3 shared/check-bead-titles.py; } | tee -a /tmp/prompt-output.txt || true
                         bd dolt pull && bd dolt push
                         exit $CLAUDE_EXIT
                     '''
