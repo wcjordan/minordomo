@@ -9,7 +9,7 @@ setup() {
     export SCRIPT DISCORD_SEND_STUB
 }
 
-@test "sends Discord message for pr_url in steps" {
+@test "exits 0 with no messages when run log contains only pr_url" {
     TMPLOG="$(mktemp)"
     TMPOUT="$(mktemp)"
     cat > "$TMPLOG" <<'BATSEOF'
@@ -29,32 +29,7 @@ BATSEOF
         node "$SCRIPT" "$TMPLOG"
     rm -f "$TMPLOG"
     [ "$status" -eq 0 ]
-    grep -qF "New PR opened: https://github.com/example/repo/pull/1" "$TMPOUT"
-    rm -f "$TMPOUT"
-}
-
-@test "sends Discord messages for pr_urls array in steps" {
-    TMPLOG="$(mktemp)"
-    TMPOUT="$(mktemp)"
-    cat > "$TMPLOG" <<'BATSEOF'
-```json
-{
-  "status": "success",
-  "steps": [
-    {"step": "check_story_completion", "status": "ok", "pr_urls": ["https://github.com/example/repo/pull/2", "https://github.com/example/repo/pull/3"]}
-  ],
-  "errors": []
-}
-```
-BATSEOF
-    run env DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/test-token" \
-        DISCORD_SEND_SCRIPT="$DISCORD_SEND_STUB" \
-        DISCORD_STUB_OUT="$TMPOUT" \
-        node "$SCRIPT" "$TMPLOG"
-    rm -f "$TMPLOG"
-    [ "$status" -eq 0 ]
-    grep -qF "New PR opened: https://github.com/example/repo/pull/2" "$TMPOUT"
-    grep -qF "New PR opened: https://github.com/example/repo/pull/3" "$TMPOUT"
+    [ ! -s "$TMPOUT" ]
     rm -f "$TMPOUT"
 }
 
@@ -118,7 +93,7 @@ BATSEOF
     echo "$output" | grep -qi "WARNING"
 }
 
-@test "sends Discord messages for PR URLs from every run log in a multi-stage output" {
+@test "produces no messages from pr_url fields in a multi-stage output" {
     TMPLOG="$(mktemp)"
     TMPOUT="$(mktemp)"
     cat > "$TMPLOG" <<'BATSEOF'
@@ -145,32 +120,8 @@ BATSEOF
         node "$SCRIPT" "$TMPLOG"
     rm -f "$TMPLOG"
     [ "$status" -eq 0 ]
-    grep -qF "New PR opened: https://github.com/example/repo/pull/65" "$TMPOUT"
-    grep -qF "New PR opened: https://github.com/example/repo/pull/66" "$TMPOUT"
-    grep -qF "New PR opened: https://github.com/example/repo/pull/67" "$TMPOUT"
-    rm -f "$TMPOUT"
-}
-
-@test "finds pr_urls in a later JSON block when an earlier block is not the run log" {
-    TMPLOG="$(mktemp)"
-    TMPOUT="$(mktemp)"
-    cat > "$TMPLOG" <<'BATSEOF'
-Skip details:
-```json
-{"skip_details": [{"epic_key": "x-1", "reason": "pr_not_yet_merged"}]}
-```
-Run log:
-```json
-{"status": "success", "steps": [{"step": "check_story_completion", "status": "ok", "pr_urls": ["https://github.com/example/repo/pull/68"]}], "errors": []}
-```
-BATSEOF
-    run env DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/test-token" \
-        DISCORD_SEND_SCRIPT="$DISCORD_SEND_STUB" \
-        DISCORD_STUB_OUT="$TMPOUT" \
-        node "$SCRIPT" "$TMPLOG"
-    rm -f "$TMPLOG"
-    [ "$status" -eq 0 ]
-    grep -qF "New PR opened: https://github.com/example/repo/pull/68" "$TMPOUT"
+    [ ! -s "$TMPOUT" ]
+    ! grep -qF "New PR opened" "$TMPOUT"
     rm -f "$TMPOUT"
 }
 
@@ -179,9 +130,9 @@ BATSEOF
     TMPOUT="$(mktemp)"
     cat > "$TMPLOG" <<'BATSEOF'
 ```json
-{"status": "success", "steps": [{"step": "open_pr", "status": "ok", "pr_url": "https://github.com/example/repo/pull/9"}], "errors": []}
+{"status": "success", "steps": [{"step": "check_story_completion", "status": "ok", "ready_pr_urls": ["https://github.com/example/repo/pull/9"]}], "errors": []}
 ```
-{"status": "success", "steps": [{"step": "open_pr", "status": "ok", "pr_url": "https://github.com/example/repo/pull/9"}], "errors": []}
+{"status": "success", "steps": [{"step": "check_story_completion", "status": "ok", "ready_pr_urls": ["https://github.com/example/repo/pull/9"]}], "errors": []}
 BATSEOF
     run env DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/test-token" \
         DISCORD_SEND_SCRIPT="$DISCORD_SEND_STUB" \

@@ -35,7 +35,7 @@ finalize() { run "$REPO_ROOT/shared/finalize-epic-pr.sh" myrepo main mdm-1 "Add 
 @test "no PR: opens one that is not a draft" {
     export PR_LIST='[]'
     finalize
-    [ "$output" = "opened https://new" ]
+    [ "$output" = "ready https://new" ]
     ! grep -q -- "--draft" "$CALLS"
 }
 

@@ -2,7 +2,7 @@
 # Write the final title and description of an epic's feature → base PR and mark it ready for review.
 # Opens the PR if none exists. Used by Majordomo Step 9.
 # Usage: shared/finalize-epic-pr.sh <repo> <base_branch> <epic_key> <title> <body_file>
-# Output (stdout): "ready <url>" for an existing PR, "opened <url>" for a new one.
+# Output (stdout): "ready <url>" for both an existing PR and a new one.
 
 set -euo pipefail
 
@@ -30,7 +30,7 @@ case "$STATE" in
     none)
         URL=$(gh pr create --repo "wcjordan/${repo}" --base "$base_branch" --head "feature/${epic_key}" \
             --title "$title" --body-file "$body_file")
-        echo "opened ${URL}"
+        echo "ready ${URL}"
         ;;
     in_progress|ready)
         # REST rather than `gh pr edit`, which also queries fields that app tokens may not be able to read.
