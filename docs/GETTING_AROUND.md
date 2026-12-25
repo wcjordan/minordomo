@@ -20,8 +20,7 @@ minordomo/
 ├── minordomo-steps/
 │   └── Jenkinsfile          — Multi-step worker job; runs all stages for an epic in one run
 ├── minordomo-librarian/
-│   ├── Jenkinsfile          — Librarian job (daily cron, 60 min timeout)
-│   └── system-prompt.md     — Librarian agent instructions
+│   └── system-prompt.md     — Librarian agent instructions (runs as a weekly Claude Code scheduled task)
 ├── minordomo-sweep/
 │   └── Jenkinsfile          — Stale task sweep job (cron: every 4 hours, 15 min timeout)
 ├── minordomo-container-builder/
@@ -54,7 +53,8 @@ minordomo/
 │   ├── FUTURE_WORK.md       — Planned capabilities not yet implemented
 │   └── setup/
 │       ├── aws-ses-setup.md — AWS SES setup guide (IAM policy, email verification, Jenkins credentials)
-│       └── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
+│       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
+│       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
 ├── CLAUDE.md                — Agent trust model and implementation patterns
 ├── README.md                — Setup and configuration
 └── Makefile                 — `make test`
@@ -79,6 +79,6 @@ The pipeline is fully operational. Key capabilities:
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when a PR is opened or marked ready for review; `discord-webhook-url` Jenkins credential required |
 | Stale task sweep | Resets tasks orphaned by Jenkins crashes back to open on a 4-hour schedule |
-| Documentation Librarian | Daily cron job: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
+| Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 
 See [`docs/agent-workflow-spec.md`](agent-workflow-spec.md) for the full capability descriptions and Majordomo run sequence. See [`docs/FUTURE_WORK.md`](FUTURE_WORK.md) for planned capabilities not yet implemented.
