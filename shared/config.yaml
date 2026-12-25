@@ -1,3 +1,6 @@
+# How Majordomo launches the planning agent: "jenkins" (default) or "claude" (cloud session)
+planning_mode: jenkins
+
 # GitHub users whose issues Majordomo will process
 allowed_gh_users:
   - wcjordan

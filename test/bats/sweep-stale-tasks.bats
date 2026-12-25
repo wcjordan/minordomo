@@ -350,3 +350,175 @@ MOCK
     [ -f "$MOCKS/close-was-called" ]
     [ ! -f "$MOCKS/update-was-called" ]
 }
+
+# ---------------------------------------------------------------------------
+# Fast-reset path: Plan bead in_progress with needs-input label
+# ---------------------------------------------------------------------------
+
+@test "plan bead with needs-input: fast-reset immediately (no 12h wait)" {
+    # Plan bead started 1 hour ago — not stale under the 12h rule, but has needs-input
+    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+    cat > "$MOCKS/bd" << MOCK
+#!/usr/bin/env bash
+case "\$1" in
+    list)
+        echo "[{\"id\":\"minordomo-plan-1\",\"started_at\":\"${recent}\",\"title\":\"Plan: Test feature\",\"status\":\"in_progress\"}]"
+        ;;
+    show)
+        case "\$2" in
+            minordomo-plan-1)
+                echo '[{"id":"minordomo-plan-1","title":"Plan: Test feature","parent":"minordomo-story-1","status":"in_progress","description":null}]'
+                ;;
+            minordomo-story-1)
+                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
+                ;;
+            *)
+                echo '[]'
+                ;;
+        esac
+        ;;
+    dolt)
+        exit 0
+        ;;
+    update)
+        touch "$MOCKS/update-was-called"
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/bd"
+
+    cat > "$MOCKS/gh" << 'MOCK'
+#!/usr/bin/env bash
+case "$1-$2" in
+    pr-list)
+        echo '[]'
+        ;;
+    issue-view)
+        echo '{"labels":[{"name":"needs-input"}]}'
+        ;;
+    issue-comment)
+        touch "$MOCKS/comment-was-posted"
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$MOCKS/update-was-called" ]
+    [ -f "$MOCKS/comment-was-posted" ]
+    echo "$output" | grep -q "Swept 1 stale task(s) to open"
+}
+
+@test "plan bead without needs-input: not fast-reset when not stale" {
+    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+    cat > "$MOCKS/bd" << MOCK
+#!/usr/bin/env bash
+case "\$1" in
+    list)
+        echo "[{\"id\":\"minordomo-plan-1\",\"started_at\":\"${recent}\",\"title\":\"Plan: Test feature\",\"status\":\"in_progress\"}]"
+        ;;
+    show)
+        case "\$2" in
+            minordomo-plan-1)
+                echo '[{"id":"minordomo-plan-1","title":"Plan: Test feature","parent":"minordomo-story-1","status":"in_progress","description":null}]'
+                ;;
+            minordomo-story-1)
+                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
+                ;;
+            *)
+                echo '[]'
+                ;;
+        esac
+        ;;
+    dolt)
+        exit 0
+        ;;
+    update)
+        touch "$MOCKS/update-was-called"
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/bd"
+
+    cat > "$MOCKS/gh" << 'MOCK'
+#!/usr/bin/env bash
+case "$1-$2" in
+    pr-list)
+        echo '[]'
+        ;;
+    issue-view)
+        echo '{"labels":[]}'
+        ;;
+    issue-comment)
+        touch "$MOCKS/comment-was-posted"
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -f "$MOCKS/update-was-called" ]
+    echo "$output" | grep -q "Swept 0 stale task(s) to open"
+}
+
+@test "non-plan bead with needs-input: not fast-reset (only Plan beads get fast path)" {
+    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+    cat > "$MOCKS/bd" << MOCK
+#!/usr/bin/env bash
+case "\$1" in
+    list)
+        echo "[{\"id\":\"minordomo-test-1\",\"started_at\":\"${recent}\",\"title\":\"Stage 1: Test\",\"status\":\"in_progress\"}]"
+        ;;
+    show)
+        case "\$2" in
+            minordomo-test-1)
+                echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1","status":"in_progress","description":null}]'
+                ;;
+            minordomo-story-1)
+                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
+                ;;
+            *)
+                echo '[]'
+                ;;
+        esac
+        ;;
+    dolt)
+        exit 0
+        ;;
+    update)
+        touch "$MOCKS/update-was-called"
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/bd"
+
+    cat > "$MOCKS/gh" << 'MOCK'
+#!/usr/bin/env bash
+case "$1-$2" in
+    pr-list)
+        echo '[]'
+        ;;
+    issue-view)
+        echo '{"labels":[{"name":"needs-input"}]}'
+        ;;
+    issue-comment)
+        touch "$MOCKS/comment-was-posted"
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    # Non-plan bead started recently — no reset (not stale, no fast path)
+    [ ! -f "$MOCKS/update-was-called" ]
+    echo "$output" | grep -q "Swept 0 stale task(s) to open"
+}
