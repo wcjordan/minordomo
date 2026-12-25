@@ -78,6 +78,7 @@ The pipeline is fully operational. Key capabilities:
 | Idle skip | Majordomo only launches Claude when a GH issue, bead or PR needs action |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when a PR is opened or marked ready for review; `discord-webhook-url` Jenkins credential required |
+| Cloud planning agent | Majordomo can start a Claude Code cloud session instead of a Jenkins job; controlled by `planning_mode` in `shared/config.yaml` |
 | Stale task sweep | Resets tasks orphaned by Jenkins crashes back to open on a 4-hour schedule |
 | Documentation Librarian | Daily cron job: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 

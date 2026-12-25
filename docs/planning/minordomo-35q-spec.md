@@ -179,7 +179,7 @@ Ensure everything is wired together correctly and the test suite passes end-to-e
 - Plan bead in_progress + no `needs-input` on issue: assert the bead is NOT reset before the 12-hour threshold.
 - Non-plan bead in_progress + `needs-input`: assert the bead is NOT fast-reset (only plan beads get the fast path).
 
-**`check-work-needed.py`**: review whether any change is needed. The existing logic checks open plan beads (`list-plan-beads.sh`). With cloud sessions, the bead is claimed (in_progress) while the session runs, so `check_ready_tasks` correctly skips it. No change expected; confirm and document in the spec.
+**`check-work-needed.py`**: confirmed no change needed. The existing logic checks open plan beads (`list-plan-beads.sh`). With cloud sessions, the bead is claimed (in_progress) while the session runs, so `check_ready_tasks` correctly skips it via `awaiting_input` and the existing in_progress guard.
 
 **`docs/GETTING_AROUND.md`**: update the System Capabilities table to mention the cloud planning option ("Cloud planning agent: Majordomo can start a Claude Code cloud session instead of a Jenkins job; controlled by `planning_mode` in `shared/config.yaml`").
 
