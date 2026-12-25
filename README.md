@@ -21,7 +21,7 @@ Majordomo runs on a schedule. On each run it:
 4. Launches a Worker Agent to implement the top ready Stage task
 5. Finalizes each epic's feature → main PR when all its Stage tasks are closed
 
-The pipeline is fully operational: it ingests GH Issues, drives them through planning and implementation, and opens feature→main PRs. It also includes beads-based task coordination, a planning priority guard, and automatic cleanup of planning artifacts. Planned future work (usage limits, spec evolution, failure handling) is captured in [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md).
+The pipeline is fully operational: it ingests GH Issues, drives them through planning and implementation, and opens feature→main PRs. It also includes beads-based task coordination, a planning priority guard, and automatic cleanup of planning artifacts. Planned future work (spec evolution) is captured in [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md).
 
 ---
 
