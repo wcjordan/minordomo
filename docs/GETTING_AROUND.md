@@ -36,6 +36,8 @@ minordomo/
 │   ├── setup-claude.sh      — Deploys agent settings
 │   ├── setup-workspace.sh   — Clones repo, checks out feature/task branches
 │   ├── check-work-needed.py — Pre-launch check: skips Claude when Majordomo has nothing to do
+│   ├── create-stage-beads.py — Creates a Story's Stage beads from its spec doc
+│   ├── check-bead-titles.py — Post-run check: fails Majordomo's build if a bead is misnamed
 │   ├── publish-stage.sh     — Publishes a finished stage: one commit, the epic PR, bead updates
 │   ├── notify-failure.py    — Sends SES failure email; always exits 0 (notification failure must not break builds)
 │   └── notify-pr-discord.js — Sends Discord message for each PR URL found in run log; always exits 0

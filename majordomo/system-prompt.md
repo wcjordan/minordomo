@@ -166,7 +166,7 @@ If a planning agent was launched, record `planning_agent_launched: true` in the 
 
 ### Step 6: Plan Approval Spinoff
 
-A Plan bead is considered "approved" when it is in_progress in beads (claimed by Step 5) and its plan PR has been merged into the feature branch. Step 6 detects the merged PR and creates implementation tasks, then closes the Plan bead at sub-step k.
+A Plan bead is considered "approved" when it is in_progress in beads (claimed by Step 5) and its plan PR has been merged into the feature branch. Step 6 detects the merged PR and creates implementation tasks, then closes the Plan bead at sub-step i.
 
 1. **Query in_progress Plan beads:**
    ```bash
@@ -186,24 +186,18 @@ A Plan bead is considered "approved" when it is in_progress in beads (claimed by
    c. Run `gh auth setup-git` and clone the repo into a temp directory: `gh repo clone wcjordan/$REPO /tmp/spinoff-$EPIC_KEY`
    d. Check out `$FEATURE_BRANCH`
    e. Read `docs/planning/$EPIC_KEY-spec.md` from the feature branch
-   f. Parse the stages — each `## Stage N:` section yields one Implementation Task
-   g. **Find the beads story task.** The Plan bead's parent is the Story bead:
+   f. **Find the beads story task.** The Plan bead's parent is the Story bead:
       ```bash
       BEADS_STORY_ID=$(bd show "<plan_bead_parent_id>" --json | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('id',''))")
       ```
-      If not found or the command fails, log a per-epic error (`"beads_story_task_not_found"`) and skip steps h–j for this epic.
-   h. **Epic priority for beads tasks** — use the Story bead's `priority` field as `EPIC_PRIORITY`.
-   i. **Create beads subtasks** — for each stage N (in order), capture the returned ID:
+      If not found or the command fails, log a per-epic error (`"beads_story_task_not_found"`) and skip steps g–i for this epic.
+   g. **Epic priority for beads tasks** — use the Story bead's `priority` field as `EPIC_PRIORITY`.
+   h. **Create the Stage beads** — one per `## Stage N:` section of the spec, titled `Stage N: <title>` and each blocked by the one before it. Always use this script; never create or title Stage beads yourself:
       ```bash
-      BEADS_STAGE_N_ID=$(shared/beads-write.sh create "Stage N: <title>" --parent "$BEADS_STORY_ID" --priority "$EPIC_PRIORITY" --json | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))")
+      shared/create-stage-beads.py "$BEADS_STORY_ID" "/tmp/spinoff-$EPIC_KEY/docs/planning/$EPIC_KEY-spec.md" "$EPIC_PRIORITY"
       ```
-      If any `shared/beads-write.sh create` fails, log a per-epic error and skip dependency wiring (step j) for this epic; continue to the next epic.
-   j. **Wire blocking dependencies** — for each consecutive stage pair (N ≥ 2), make stage N depend on stage N−1:
-      ```bash
-      shared/beads-write.sh dep add "$BEADS_STAGE_N_ID" "$BEADS_STAGE_N_MINUS_1_ID"
-      ```
-      If any `shared/beads-write.sh dep add` fails, log a per-epic error and continue (partial chains are better than none).
-   k. **Close the beads Plan bead** — now that subtasks and dependencies are wired:
+      It prints the Stage bead IDs in order. If it exits non-zero, log a per-epic error with its message, **skip step i** so the Plan bead stays in_progress, and continue to the next epic. The next run retries, and the script reuses any Stage beads that already exist.
+   i. **Close the beads Plan bead** — now that subtasks and dependencies are wired:
       ```bash
       shared/beads-write.sh close "<beads_plan_id>"
       # log per-epic: plan_bead_closed: <beads_plan_id>

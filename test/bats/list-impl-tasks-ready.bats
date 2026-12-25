@@ -161,3 +161,24 @@ EOF
     [ "$status" -eq 0 ]
     [ "$(wc -l < "$TMP_DIR/show-calls" | tr -d ' ')" -eq 1 ]
 }
+
+@test "skips tasks under a Story whose title is not 'Stage N: <title>'" {
+    cat > "$TMP_DIR/bd" <<'MOCK'
+#!/usr/bin/env bash
+if [ "$1" = "show" ]; then
+    echo '[{"id": "s-1", "title": "Story: Feature"}]'
+    exit 0
+fi
+echo '[
+  {"id": "s-1.1", "title": "Stage 1: Good", "status": "open", "parent": "s-1"},
+  {"id": "s-1.2", "title": "Missing prefix", "status": "open", "parent": "s-1"}
+]'
+MOCK
+    chmod +x "$TMP_DIR/bd"
+
+    run --separate-stderr bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    ids=$(echo "$output" | python3 -c "import json,sys; print([t['id'] for t in json.load(sys.stdin)])")
+    [ "$ids" = "['s-1.1']" ]
+    [[ "$stderr" == *"skipping s-1.2: title is not 'Stage N: <title>'"* ]]
+}

@@ -83,9 +83,9 @@ GH comment is best-effort (failure is logged and execution continues); beads res
 
 **Planning Tasks:** Plan tasks exist in beads only. A beads task is a Plan task if and only if its title **starts with** the literal prefix `Plan:` (case-sensitive, no leading whitespace).
 
-**Implementation Tasks:** Every beads task that does not start with `Plan:` or `Story:` and whose parent is a `Story:` bead. `shared/list-impl-tasks-ready.sh` skips (with a note on stderr) ready tasks that have no parent or a non-Story parent, such as hand-filed follow-up beads, because `get-story-key.sh` cannot resolve a repo or GH issue for them.
+**Implementation Tasks:** A beads task is an Implementation Task if and only if its title has the form `Stage N: <title>` and its parent is a `Story:` bead. `shared/list-impl-tasks-ready.sh` skips (with a note on stderr) ready tasks that have no parent or a non-Story parent, such as hand-filed follow-up beads, because `get-story-key.sh` cannot resolve a repo or GH issue for them. It also skips tasks under a Story whose title lacks the `Stage N: ` prefix.
 
-Implementation task titles are the text after `## Stage N:` from the spec doc — the stage number itself is not stored in the task title.
+Implementation task titles match the spec doc's `## Stage N: <title>` heading, **including the `Stage N: ` prefix**: jobs use it to find and order a Story's stages. `shared/create-stage-beads.py` creates them; never create or title them by hand. `shared/check-bead-titles.py` runs after Majordomo and fails the build if an unfinished bead is misnamed.
 
 **Stage ordering within an Epic:** determined by the beads dependency chain — each Stage N task depends on Stage N−1, so `bd ready` surfaces them in sequence.
 
