@@ -61,7 +61,7 @@ Run schedule and usage checks. Capture each script's stdout (JSON) and exit code
 
 ---
 
-### Step 3: Poll GitHub Issues → Create Beads Tasks
+### Step 3: Poll GitHub Issues → Apply Pipeline Labels
 
 For each project in config:
 
@@ -69,34 +69,35 @@ For each project in config:
    ```bash
    shared/list-new-issues.sh <repo>
    ```
-   The script only returns open issues whose author is in `allowed_gh_users`, and leaves out issues labelled `backlog`, `skip` or `beads-ingested` (idempotency gate). Do not create beads tasks for, or label, any issue it leaves out.
+   The script ensures pipeline labels exist on the repo, then returns open issues whose author is in `allowed_gh_users`, leaving out issues labelled `backlog`, `skip`, or `pipeline-ingested` (idempotency gate). Do not label any issue it leaves out.
 2. If the script fails, log a per-repo error and continue to the next project.
 3. For each entry in `issues`:
-   a. Determine priority from the issue's labels using `extract_priority`:
+   a. Apply `pipeline-ingested` label:
+      ```bash
+      shared/gh-state-label.sh set <repo> <number> pipeline-ingested
+      ```
+      If this call fails, log the per-issue error (`gh_label_failed`) and continue to the next issue; do not abort processing of other issues.
+   b. Apply `state:planning` label:
+      ```bash
+      shared/gh-state-label.sh set <repo> <number> state:planning
+      ```
+      If this call fails, log the per-issue error (`gh_label_failed`) and continue; do not abort processing of other issues.
+   c. Set priority: derive `PRIORITY` from the issue's labels using `extract_priority`:
       ```bash
       LABELS_JSON=$(echo "$issue" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['labels']))")
       PRIORITY=$(extract_priority "$LABELS_JSON")
       ```
-      where `issue` is the JSON object from the script's `issues` array. Defaults to `P2` if no `P0`–`P4` label is found.
-   b. Create beads tasks — shell-quote titles to handle spaces and special characters:
-      1. Create the Story bead and capture its ID:
-         ```bash
-         BEADS_STORY_ID=$(shared/beads-write.sh create "Story: <issue title>" --priority <priority> --description "GH Issue: <issue url>" --json | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))")
-         ```
-         If this call fails or `BEADS_STORY_ID` is empty, log the per-issue error (`beads_story_task_creation_failed`) and continue to the next issue; do not abort processing of other issues.
-      2. Create the Plan bead as a child of the Story:
-         ```bash
-         shared/beads-write.sh create "Plan: <issue title>" --parent "$BEADS_STORY_ID" --priority <priority> --description "GH Issue: <issue url>"
-         ```
-         If this call fails, log the per-issue error (`beads_plan_task_creation_failed`) and continue; do not abort processing of other issues.
-   c. Apply the `beads-ingested` label: `gh issue edit <number> --repo wcjordan/<repo> --add-label beads-ingested`
+      Defaults to `P2` if no `P0`–`P4` label is found. If no priority label is already present on the issue, apply the derived label:
+      ```bash
+      shared/gh-state-label.sh set <repo> <number> <PRIORITY>
+      ```
 
 Record in the step log:
 - Total issues fetched per repo (`total`)
 - Issue numbers skipped with reason `backlog_or_skip_label` (`skipped_label`)
 - Number of issues skipped because they are already ingested (`skipped_ingested`)
-- Issues processed (beads tasks created)
-- Beads task creation errors (per-issue; do not abort the whole step)
+- Issues processed (labels applied)
+- Label errors (per-issue; do not abort the whole step)
 - Any other per-issue errors (log and continue; do not abort the whole step)
 
 ---
@@ -116,71 +117,99 @@ Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stage bea
 
 ### Step 5: Evaluate Planning Tasks
 
-Planning Tasks are beads tasks whose title starts with `"Plan:"`.
+Build a unified candidate list from two sources: GH issues with `state:planning` label (primary)
+and open beads Plan tasks (fallback for in-flight beads epics). Dedup by GH issue number, prefer
+the GH entry. Launch at most one planning agent per Majordomo run.
 
-1. **Query open Plan beads:**
+1. **Query GH planning issues (primary source):**
+   For each project in config:
+   ```bash
+   gh api "repos/wcjordan/<repo>/issues?labels=state:planning&state=open&per_page=100" --paginate
+   ```
+   Filter to issues whose `author.login` is in `allowed_gh_users`. For each matching issue:
+   - Derive `EPIC_KEY`:
+     ```bash
+     shared/gh-epic-key.sh "<repo>" "<issue_number>" "<issue_title>"
+     ```
+   - Extract `priority` from the issue labels using `extract_priority <labels_json>`.
+   - Check `needs-input` label: if present, log a per-issue skip (reason: `"needs_input"`) and exclude.
+   - Add to candidate list: `{epic_key, priority, issue_number, repo, source: "gh"}`.
+
+2. **Query beads Plan tasks (fallback source):**
    ```bash
    shared/list-plan-beads.sh
    ```
-   For each candidate Plan bead:
-   a. Derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `repo`:
+   For each Plan bead:
+   a. Derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `REPO`:
       ```bash
       { read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } < <(shared/get-story-key.sh "<plan_bead_id>")
       ```
-   b. Check whether the GH Issue carries the `needs-input` label:
+   b. If the GH issue number already appears in the GH candidate list: skip this bead (GH entry takes precedence).
+   c. Migrate the bead to GH tracking (idempotent):
       ```bash
-      if has_needs_input <repo> <issue-number>; then
+      shared/gh-migrate-epic.sh "<plan_bead_id_parent>"
       ```
-      If `needs-input`: log a per-task skip (reason: `"needs_input"`) and exclude this task.
-   c. Otherwise include the task in the candidate list with its `priority` (integer from beads) and `id`.
+      This applies `pipeline-ingested` + `state:planning` labels if not already present.
+      If migration fails: log a per-task warning and skip this bead.
+   d. Check `needs-input` label: if present, log a per-task skip (reason: `"needs_input"`) and exclude.
+   e. Add to candidate list: `{epic_key, priority, issue_number, repo, source: "beads", beads_plan_id: "<id>"}`.
 
-2. **Pick the highest-priority eligible task** — lowest `priority` integer (0=P0 best), then earliest created (lowest beads ID). Do not transition or trigger yet.
+3. **Pick the highest-priority eligible candidate** — lowest `priority` integer (0=P0 best), then
+   earliest by issue number (ascending). Do not transition or trigger yet.
+   If no eligible candidates: log `{"step": "eval_planning_tasks", "status": "ok", "planning_agent_launched": false, "message": "no eligible planning tasks"}` and skip to Step 6.
 
-2a. **Priority guard — check for higher-priority implementation work in beads:**
+4. **Priority guard — check for higher-priority implementation work in beads:**
    a. Query beads for eligible implementation tasks:
       ```bash
       shared/list-impl-tasks-ready.sh
       ```
    b. Compute `best_impl_priority`: the minimum `.priority` value across all returned tasks. If no tasks returned, `best_impl_priority = 4`.
-   c. `planning_priority` is the selected Plan bead's `.priority` field.
+   c. `planning_priority` is the selected candidate's `.priority` field.
    d. If `best_impl_priority < planning_priority`:
       - Log: `{"decision": "skip_planning_agent", "reason": "higher_priority_impl_work_available", "planning_priority": <value>, "best_impl_priority": <value>}`
       - Set `planning_agent_launched: false`
-      - Skip to Step 6 — do not transition the planning task, do not trigger Jenkins, do not claim the beads task
+      - Skip to Step 6 — do not transition the task, do not trigger Jenkins, do not claim the beads task
    e. Otherwise: proceed with planning agent launch. Read `planning_mode` from config (loaded in Step 1; defaults to `jenkins` if absent).
+
+5. **Apply `state:plan-awaiting-review` label** (do before triggering to avoid a race condition):
+   ```bash
+   shared/gh-state-label.sh set "<repo>" "<issue_number>" state:plan-awaiting-review
+   shared/gh-state-label.sh remove "<repo>" "<issue_number>" state:planning
+   ```
+   If either label call fails: log the error, set `planning_agent_launched: false`, skip to Step 6.
+
+6. **Launch the planning agent.** Read `planning_mode` from config.
 
    **If `planning_mode` is `jenkins` (or absent):**
    - Trigger the planning Jenkins job:
      ```bash
-     shared/jenkins-trigger.sh minordomo-plan "<beads_plan_id>"
+     shared/jenkins-trigger.sh minordomo-plan "<EPIC_KEY>"
      ```
-   - Then proceed to step 3 to claim the bead.
+   - Then proceed to step 7.
 
    **If `planning_mode` is `claude`:**
-   1. Derive `FEATURE_BRANCH` as `feature/<EPIC_KEY>`.
-   2. Trigger the cloud routine:
+   1. Trigger the cloud routine. For beads-sourced candidates pass the beads plan ID; for GH-only
+      candidates pass `-` as the placeholder beads task ID:
       ```bash
-      SESSION_URL=$(shared/claude-trigger.sh "<repo>" "<beads_plan_id>" "<epic_key>" "feature/<epic_key>" "<gh_issue_number>")
+      BEADS_PLAN_ARG="<beads_plan_id_or_dash>"
+      SESSION_URL=$(shared/claude-trigger.sh "<repo>" "$BEADS_PLAN_ARG" "<epic_key>" "feature/<epic_key>" "<gh_issue_number>")
       ```
-   3. On error (non-zero exit from `claude-trigger.sh`): log the error, set `planning_agent_launched: false`, skip to Step 6 — do not claim the bead.
-   4. On success: post the session URL on the GitHub issue (failure to post is logged but does not block):
+   2. On error (non-zero exit from `claude-trigger.sh`): log the error, roll back the state label
+      transition (`state:planning` re-added, `state:plan-awaiting-review` removed), set
+      `planning_agent_launched: false`, skip to Step 6 — do not claim the bead.
+   3. On success: post the session URL on the GitHub issue (failure to post is logged but does not block):
       ```bash
       gh issue comment "<gh_issue_number>" --repo "wcjordan/<repo>" --body "Planning session started: <SESSION_URL>"
       ```
-   5. Claim the bead:
-      ```bash
-      shared/beads-write.sh update "<beads_plan_id>" --claim
-      ```
-      If the claim fails, log a warning and continue — the trigger already succeeded.
-   6. Record `planning_agent_launched: true` and skip to step 4.
+   4. Skip to step 7 (claim, if applicable).
 
-3. (jenkins mode) After the Jenkins trigger, claim the beads Plan bead:
+7. **For beads-sourced candidates only:** claim the beads Plan bead:
    ```bash
    shared/beads-write.sh update "<beads_plan_id>" --claim
    ```
-   If the claim fails, log a warning and continue — the Jenkins trigger already succeeded.
+   If the claim fails, log a warning and continue — the trigger already succeeded.
 
-4. Record `planning_agent_launched: true` in the step log
+8. Record `planning_agent_launched: true` in the step log.
 
 If a planning agent was launched, record `planning_agent_launched: true` in the step log — Step 8 checks this to decide whether to launch a worker.
 
@@ -188,46 +217,95 @@ If a planning agent was launched, record `planning_agent_launched: true` in the 
 
 ### Step 6: Plan Approval Spinoff
 
-A Plan bead is considered "approved" when it is in_progress in beads (claimed by Step 5) and its plan PR has been merged into the feature branch. Step 6 detects the merged PR and creates implementation tasks, then closes the Plan bead at sub-step i.
+An epic is "approved" when its planning PR has been merged into the feature branch. Step 6 builds
+a unified candidate list from two sources — GH issues with `state:plan-awaiting-review` (primary)
+and in-progress Plan beads (dual-write compat for in-flight beads epics) — then processes each
+approved epic by creating the GH checklist and transitioning state.
 
-1. **Query in_progress Plan beads:**
-   ```bash
-   shared/list-plan-beads.sh --status=in_progress
-   ```
+1. **Build the candidate list (dedup by issue number):**
 
-2. **For each in_progress Plan bead:**
-   a. Derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `repo` using the Step 4 helper:
+   a. **GH source (primary):** For each project in config:
       ```bash
-      { read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } < <(shared/get-story-key.sh "<plan_bead_id>")
+      gh api "repos/wcjordan/<repo>/issues?labels=state:plan-awaiting-review&state=open&per_page=100" --paginate
       ```
-   b. **Check if plan PR is merged:**
+      For each issue: derive EPIC_KEY via `shared/gh-epic-key.sh <repo> <number> <title>`.
+      Add to candidate list: `{epic_key, issue_number, repo, source: "gh"}`. Track seen issue numbers.
+
+   b. **Beads source (compat):** Query in-progress Plan beads:
       ```bash
-      shared/check-pr-merged.sh <repo> <EPIC_KEY> <beads_plan_id>
+      shared/list-plan-beads.sh --status=in_progress
       ```
-      If the script exits 1 (PR not yet merged): skip this Plan bead.
-   c. Run `gh auth setup-git` and clone the repo into a temp directory: `gh repo clone wcjordan/$REPO /tmp/spinoff-$EPIC_KEY`
-   d. Check out `$FEATURE_BRANCH`
-   e. Read `docs/planning/$EPIC_KEY-spec.md` from the feature branch
-   f. **Find the beads story task.** The Plan bead's parent is the Story bead:
+      For each Plan bead, derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `repo` via the Step 4 helper.
+      If the issue number is already in the candidate list (from GH), set `has_gh_entry: true` on the
+      beads candidate (the GH path handles checklist/labels; the beads path still closes the bead).
+      If the issue number is not in the GH list, add: `{epic_key, issue_number, repo, source: "beads", beads_plan_id}`.
+
+2. **For each candidate, check if the plan PR is merged and process it:**
+
+   **For GH-sourced candidates** (or beads candidates with `has_gh_entry: false`):
+   - Check if the planning PR (`task/<EPIC_KEY>` branch) is merged:
+     ```bash
+     gh pr list --repo "wcjordan/<repo>" --head "task/<EPIC_KEY>" --state merged --json number
+     ```
+     If empty (not yet merged): skip this candidate.
+
+   **For beads-sourced candidates** (regardless of `has_gh_entry`):
+   - Check via `shared/check-pr-merged.sh <repo> <EPIC_KEY> <beads_plan_id>`.
+     If exits 1 (not merged): skip the beads-specific actions below (proceed to next candidate if
+     `has_gh_entry` is also false; if `has_gh_entry` is true the GH path already checked).
+
+   **If the plan PR is merged, run the following sub-steps in order:**
+
+   a. **Clone the repo and read the spec doc:**
+      ```bash
+      gh auth setup-git
+      gh repo clone wcjordan/<REPO> /tmp/spinoff-<EPIC_KEY>  # skip if already cloned
+      git -C /tmp/spinoff-<EPIC_KEY> fetch origin
+      git -C /tmp/spinoff-<EPIC_KEY> checkout feature/<EPIC_KEY>
+      git -C /tmp/spinoff-<EPIC_KEY> pull --ff-only origin feature/<EPIC_KEY>
+      ```
+      Read `docs/planning/<EPIC_KEY>-spec.md` from the checked-out branch.
+
+   b. **Create the GH implementation-stages checklist** (skip if the epic was already processed
+      this run via the GH path):
+      ```bash
+      shared/create-stage-checklist.py <REPO> <GH_ISSUE_NUMBER> /tmp/spinoff-<EPIC_KEY>/docs/planning/<EPIC_KEY>-spec.md
+      ```
+      If this exits non-zero: log a per-epic error and skip sub-steps c–f for this candidate.
+      The next run retries (checklist creation is idempotent).
+
+   c. **Transition GH state labels** — add new label before removing old to avoid a race:
+      ```bash
+      shared/gh-state-label.sh set <REPO> <GH_ISSUE_NUMBER> state:implementing
+      shared/gh-state-label.sh remove <REPO> <GH_ISSUE_NUMBER> state:plan-awaiting-review
+      ```
+      If either call fails: log a per-epic warning and continue.
+
+   d. **For beads-backed candidates** — find the Story bead and create Stage beads:
       ```bash
       BEADS_STORY_ID=$(bd show "<plan_bead_parent_id>" --json | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('id',''))")
       ```
-      If not found or the command fails, log a per-epic error (`"beads_story_task_not_found"`) and skip steps g–i for this epic.
-   g. **Epic priority for beads tasks** — use the Story bead's `priority` field as `EPIC_PRIORITY`.
-   h. **Create the Stage beads** — one per `## Stage N:` section of the spec, titled `Stage N: <title>` and each blocked by the one before it. Always use this script; never create or title Stage beads yourself:
+      If not found or the command fails: log a per-epic error (`"beads_story_task_not_found"`) and
+      skip sub-steps e–f for this candidate.
+
+      **Epic priority for beads tasks** — use the Story bead's `priority` field as `EPIC_PRIORITY`.
+
+      **Create the Stage beads** (always use this script; never title Stage beads yourself):
       ```bash
-      shared/create-stage-beads.py "$BEADS_STORY_ID" "/tmp/spinoff-$EPIC_KEY/docs/planning/$EPIC_KEY-spec.md" "$EPIC_PRIORITY"
+      shared/create-stage-beads.py "$BEADS_STORY_ID" "/tmp/spinoff-<EPIC_KEY>/docs/planning/<EPIC_KEY>-spec.md" "$EPIC_PRIORITY"
       ```
-      It prints the Stage bead IDs in order. If it exits non-zero, log a per-epic error with its message, **skip step i** so the Plan bead stays in_progress, and continue to the next epic. The next run retries, and the script reuses any Stage beads that already exist.
-   i. **Close the beads Plan bead** — now that subtasks and dependencies are wired:
+      It prints the Stage bead IDs in order. If it exits non-zero: log a per-epic error, **skip
+      sub-step f** so the Plan bead stays in_progress, and continue. The next run retries; the
+      script reuses any Stage beads that already exist.
+
+   e. **Close the beads Plan bead** — now that subtasks and dependencies are wired:
       ```bash
       shared/beads-write.sh close "<beads_plan_id>"
-      # log per-epic: plan_bead_closed: <beads_plan_id>
       ```
-      If the close fails, log a per-epic warning and continue.
+      If the close fails: log a per-epic warning and continue.
       Always log the outcome so it is visible in the run log.
 
-3. Record in the step log: number of approved plans processed, total implementation tasks created, and total beads subtasks created
+3. Record in the step log: number of approved plans processed, total GH checklists created, and total beads subtasks created
 
 ---
 

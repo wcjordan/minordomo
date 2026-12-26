@@ -48,11 +48,22 @@ fail() {
 python3 "${SCRIPT_DIR}/check-run-errors.py" "$REPORT_FILE" \
     || fail "worker reported a failure for ${BEADS_TASK_ID}; stage not published"
 
-STATUS=$(bd show "$BEADS_TASK_ID" --json \
+_BD_TASK_JSON=$(bd show "$BEADS_TASK_ID" --json) \
+    || fail "could not read bead ${BEADS_TASK_ID}; stage not published"
+STATUS=$(echo "$_BD_TASK_JSON" \
     | python3 -c "import json,sys; print(json.load(sys.stdin)[0].get('status') or '')") \
     || fail "could not read bead ${BEADS_TASK_ID}; stage not published"
 [ "$STATUS" = "in_progress" ] \
     || fail "bead ${BEADS_TASK_ID} is '${STATUS}', not in_progress; stage not published"
+# Derive STAGE_NUM from the bead title and export it so push-partial-work.sh picks it up.
+export STAGE_NUM
+STAGE_NUM=$(echo "$_BD_TASK_JSON" | python3 -c "
+import json, sys, re
+t = json.load(sys.stdin)
+title = t[0].get('title', '')
+m = re.search(r'Stage (\d+):', title)
+print(m.group(1) if m else '')
+" 2>/dev/null) || STAGE_NUM=""
 
 BRANCH=$(git branch --show-current)
 [ "$BRANCH" = "$FEATURE_BRANCH" ] \
@@ -69,8 +80,14 @@ if git merge-base --is-ancestor HEAD "origin/${FEATURE_BRANCH}"; then
     echo "publish-stage: WARNING: ${BEADS_TASK_ID} was already pushed; leaving its commits as they are" >&2
 else
     # --- 2. Fold -------------------------------------------------------------
+    # Use Epic-Stage trailer when EPIC_KEY and STAGE_NUM are available; fall back to Beads-Task.
+    if [[ -n "${EPIC_KEY:-}" && -n "${STAGE_NUM:-}" ]]; then
+        _TRAILER="Epic-Stage: ${EPIC_KEY}/${STAGE_NUM}"
+    else
+        _TRAILER="Beads-Task: ${BEADS_TASK_ID}"
+    fi
     MESSAGE=$(git log --reverse --no-merges --format=%B "${STAGE_BASE_SHA}..HEAD" \
-        | git interpret-trailers --if-exists replace --trailer "Beads-Task: ${BEADS_TASK_ID}")
+        | git interpret-trailers --if-exists replace --trailer "$_TRAILER")
     ORIG_SHA=$(git rev-parse HEAD)
     # commit-tree leaves the index and working tree alone, so stray uncommitted files stay uncommitted.
     STAGE_COMMIT=$(git commit-tree "HEAD^{tree}" -p "$STAGE_BASE_SHA" <<< "$MESSAGE") \

@@ -80,26 +80,97 @@ def check_issues(config):
             yield f"new issue {project['repo']}#{issue['number']}"
 
 
-def check_ready_tasks(_config):
-    """Steps 5 and 8, which share the list of ready implementation tasks."""
+def check_planning_work(config):
+    """Step 5: GH issues with state:planning label (primary) plus open beads Plan tasks (fallback)."""
     impl_tasks = run_json(SHARED / "list-impl-tasks-ready.sh")
+    best_impl_priority = min((t.get("priority", 4) for t in impl_tasks), default=4)
 
+    # Primary: GH issues with state:planning.
+    seen_issue_numbers = set()
+    for project in config["projects"]:
+        repo = project["repo"]
+        issues = run_json("gh", "api",
+                          f"repos/wcjordan/{repo}/issues?labels=state:planning&state=open&per_page=100",
+                          "--paginate")
+        allowed = config.get("allowed_gh_users", [])
+        for issue in issues:
+            if issue.get("author", {}).get("login") not in allowed:
+                continue
+            num = issue["number"]
+            seen_issue_numbers.add(num)
+            if needs_input(repo, str(num)):
+                continue
+            priority = _extract_priority_from_labels(issue.get("labels", []))
+            if best_impl_priority >= priority:
+                yield f"GH issue {repo}#{num} is ready for planning"
+                return
+
+    # Fallback: beads Plan tasks not already covered by a GH entry.
     plans = [t for t in run_json(SHARED / "list-plan-beads.sh") if not awaiting_input(t)]
-    if plans:
-        # Step 5's priority guard: planning is deferred while better implementation work is ready.
-        plan = min(plans, key=lambda t: t.get("priority", 4))
-        if min((t.get("priority", 4) for t in impl_tasks), default=4) >= plan.get("priority", 4):
+    for plan in plans:
+        try:
+            _, issue_number, repo = story_info(plan["id"])
+        except Exception:
+            continue
+        if int(issue_number) in seen_issue_numbers:
+            continue
+        priority = plan.get("priority", 4)
+        if best_impl_priority >= priority:
             yield f"plan {plan['id']} can be launched"
+            return
 
+
+def _extract_priority_from_labels(labels):
+    """Extract integer priority (0-4) from a list of GH label dicts. Defaults to 2 (P2)."""
+    for label in labels:
+        name = label.get("name", "")
+        if name in ("P0", "P1", "P2", "P3", "P4"):
+            return int(name[1])
+    return 2
+
+
+def check_ready_tasks(_config):
+    """Step 8: implementation tasks ready to launch."""
+    impl_tasks = run_json(SHARED / "list-impl-tasks-ready.sh")
     for task in impl_tasks:
         if not awaiting_input(task) and not stage_children(task["parent"], "--status=in_progress"):
             yield f"stage {task['id']} can be launched"
 
 
-def check_merged_plans(_config):
+def check_merged_plans(config):
+    seen_issue_numbers = set()
+
+    # Primary: GH issues with state:plan-awaiting-review whose planning PR is merged.
+    for project in config["projects"]:
+        repo = project["repo"]
+        issues = run_json("gh", "api",
+                          f"repos/wcjordan/{repo}/issues?labels=state:plan-awaiting-review&state=open&per_page=100",
+                          "--paginate")
+        for issue in issues:
+            num = issue["number"]
+            title = issue.get("title", "")
+            seen_issue_numbers.add(num)
+            epic_key = run(SHARED / "gh-epic-key.sh", repo, str(num), title).strip()
+            merged = run_json("gh", "pr", "list",
+                              "--repo", f"wcjordan/{repo}",
+                              "--head", f"task/{epic_key}",
+                              "--state", "merged",
+                              "--json", "number")
+            if merged:
+                yield f"GH issue {repo}#{num} plan PR merged"
+                return
+
+    # Fallback: beads in-progress plan tasks not already covered by a GH entry.
     for task in run_json(SHARED / "list-plan-beads.sh", "--status=in_progress"):
+        try:
+            _, issue_number, _ = story_info(task["id"])
+            if int(issue_number) in seen_issue_numbers:
+                continue
+        except Exception:
+            pass
         if plan_pr_merged(task):
             yield f"plan PR for {task['id']} merged"
+            return
 
 
 def check_stories(config):
@@ -121,7 +192,7 @@ def main():
     try:
         with open(SHARED / "config.yaml") as f:
             config = yaml.safe_load(f)
-        for check in (check_issues, check_ready_tasks, check_merged_plans, check_stories):
+        for check in (check_issues, check_planning_work, check_ready_tasks, check_merged_plans, check_stories):
             try:
                 reasons.extend(check(config))
             except Exception as e:

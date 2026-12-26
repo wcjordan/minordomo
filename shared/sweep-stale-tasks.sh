@@ -10,10 +10,160 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# _run_gh_sweep — sweep stale stage-in-progress GH labels across all repos in config.yaml.
+# Called at every exit point so the GH sweep always runs regardless of beads sweep outcome.
+_run_gh_sweep() {
+    local CONFIG_FILE="${SCRIPT_DIR}/config.yaml"
+    local gh_swept_count=0 gh_ticked_count=0 gh_comment_errors=0
+
+    local REPOS=""
+    REPOS=$(python3 -c "
+import sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(0)
+with open('${CONFIG_FILE}') as f:
+    cfg = yaml.safe_load(f)
+for p in cfg.get('projects', []):
+    print(p['repo'])
+" 2>/dev/null) || REPOS=""
+
+    local repo=""
+    while IFS= read -r repo; do
+        [ -z "$repo" ] && continue
+
+        local ISSUES_JSON=""
+        ISSUES_JSON=$(gh api "repos/wcjordan/${repo}/issues?labels=stage-in-progress&state=open&per_page=100" \
+            2>/dev/null) || ISSUES_JSON="[]"
+
+        local ISSUE_NUMBERS=""
+        ISSUE_NUMBERS=$(python3 -c "
+import json, sys
+issues = json.loads(sys.argv[1])
+for issue in issues:
+    print(issue['number'])
+" "$ISSUES_JSON" 2>/dev/null) || ISSUE_NUMBERS=""
+
+        local issue_number=""
+        while IFS= read -r issue_number; do
+            [ -z "$issue_number" ] && continue
+
+            local TIMELINE_JSON=""
+            TIMELINE_JSON=$(gh api \
+                "repos/wcjordan/${repo}/issues/${issue_number}/timeline?per_page=100" \
+                --paginate 2>/dev/null) || TIMELINE_JSON="[]"
+
+            local LABEL_AGE_HOURS="-1"
+            LABEL_AGE_HOURS=$(python3 -c "
+import json, sys
+from datetime import datetime, timezone
+events = json.loads(sys.argv[1])
+latest_dt = None
+for ev in events:
+    if ev.get('event') != 'labeled':
+        continue
+    lbl = ev.get('label', {})
+    if lbl.get('name') != 'stage-in-progress':
+        continue
+    created_at = ev.get('created_at', '')
+    try:
+        dt = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+        if latest_dt is None or dt > latest_dt:
+            latest_dt = dt
+    except (ValueError, AttributeError):
+        pass
+if latest_dt is None:
+    print(-1)
+else:
+    now = datetime.now(timezone.utc)
+    print((now - latest_dt).total_seconds() / 3600)
+" "$TIMELINE_JSON" 2>/dev/null) || LABEL_AGE_HOURS="-1"
+
+            local is_stale="no"
+            is_stale=$(python3 -c "
+age = float('${LABEL_AGE_HOURS}')
+print('yes' if age > 12 else 'no')
+" 2>/dev/null) || is_stale="no"
+            [ "$is_stale" = "yes" ] || continue
+
+            local ISSUE_TITLE=""
+            ISSUE_TITLE=$(python3 -c "
+import json, sys
+issues = json.loads(sys.argv[1])
+for issue in issues:
+    if str(issue['number']) == '${issue_number}':
+        print(issue.get('title', ''))
+        break
+" "$ISSUES_JSON" 2>/dev/null) || ISSUE_TITLE=""
+
+            local EPIC_KEY=""
+            EPIC_KEY=$("${SCRIPT_DIR}/gh-epic-key.sh" "$repo" "$issue_number" "$ISSUE_TITLE" 2>/dev/null) || {
+                echo "WARN: Could not derive epic key for GH issue ${repo}#${issue_number}, skipping" >&2
+                continue
+            }
+
+            local open_pr_count=0
+            open_pr_count=$(gh pr list \
+                --repo "wcjordan/${repo}" \
+                --head "feature/${EPIC_KEY}" \
+                --state open \
+                --json number 2>/dev/null \
+                | python3 -c "import json,sys; print(len(json.load(sys.stdin)))" 2>/dev/null) || open_pr_count=0
+            [ "${open_pr_count}" -gt 0 ] && continue
+
+            local STAGE_NUM=""
+            STAGE_NUM=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$repo" "$issue_number" 2>/dev/null) || STAGE_NUM=""
+
+            local already_published="no"
+            if [ -n "$STAGE_NUM" ]; then
+                local COMMIT_MESSAGES=""
+                COMMIT_MESSAGES=$(gh api \
+                    "repos/wcjordan/${repo}/commits?sha=feature/${EPIC_KEY}&per_page=100" \
+                    --jq '.[].commit.message' 2>/dev/null) || COMMIT_MESSAGES=""
+                if echo "$COMMIT_MESSAGES" | grep -qxF "Epic-Stage: ${EPIC_KEY}/${STAGE_NUM}"; then
+                    already_published="yes"
+                fi
+            fi
+
+            local utc_ts=""
+            utc_ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+            if [ "$already_published" = "yes" ] && [ -n "$STAGE_NUM" ]; then
+                if "${SCRIPT_DIR}/gh-checklist.sh" tick "$repo" "$issue_number" "$STAGE_NUM" 2>/dev/null; then
+                    gh_ticked_count=$((gh_ticked_count + 1))
+                else
+                    echo "ERROR: Failed to tick checklist stage ${STAGE_NUM} for GH issue ${repo}#${issue_number}" >&2
+                fi
+            else
+                local comment_body="Sweep job released the \`stage-in-progress\` claim on this issue at \`${utc_ts}\`. The stage had been claimed for more than 12 hours — likely due to a Jenkins container crash. Majordomo will re-queue it on the next run."
+                gh issue comment "$issue_number" \
+                    --repo "wcjordan/${repo}" \
+                    --body "$comment_body" 2>/dev/null || {
+                    echo "ERROR: Failed to post comment on GH issue ${repo}#${issue_number}" >&2
+                    gh_comment_errors=$((gh_comment_errors + 1))
+                }
+                gh_swept_count=$((gh_swept_count + 1))
+            fi
+
+            "${SCRIPT_DIR}/gh-claim-stage.sh" release "$repo" "$issue_number" 2>/dev/null || true
+
+        done <<< "$ISSUE_NUMBERS"
+    done <<< "$REPOS"
+
+    if [ "$gh_ticked_count" -gt 0 ]; then
+        echo "Ticked ${gh_ticked_count} already-published GH stage(s) and released claim."
+    fi
+    if [ "$gh_swept_count" -gt 0 ] || [ "$gh_comment_errors" -gt 0 ]; then
+        echo "GH sweep: released ${gh_swept_count} stale claim(s) (${gh_comment_errors} comment errors)."
+    fi
+}
+
 # Step 1: List all in-progress tasks.
 IN_PROGRESS_JSON=$(bd list --status=in_progress --json 2>/dev/null) || IN_PROGRESS_JSON="[]"
 
 if [ -z "$IN_PROGRESS_JSON" ] || [ "$IN_PROGRESS_JSON" = "[]" ]; then
+    _run_gh_sweep
     echo "Swept 0 stale task(s) to open (0 comment errors)."
     exit 0
 fi
@@ -82,6 +232,7 @@ if [ -z "$IN_PROGRESS_JSON" ] || [ "$IN_PROGRESS_JSON" = "[]" ]; then
     if [ "$closed_count" -gt 0 ]; then
         echo "Closed ${closed_count} already-published stage task(s)."
     fi
+    _run_gh_sweep
     echo "Swept ${swept_count} stale task(s) to open (${comment_errors} comment errors)."
     exit 0
 fi
@@ -191,5 +342,6 @@ done <<< "$TASK_IDS"
 if [ "$closed_count" -gt 0 ]; then
     echo "Closed ${closed_count} already-published stage task(s)."
 fi
+_run_gh_sweep
 echo "Swept ${swept_count} stale task(s) to open (${comment_errors} comment errors)."
 exit 0

@@ -11,7 +11,10 @@
 set -euo pipefail
 
 REPO="${1:?Usage: list-new-issues.sh <repo>}"
-CONFIG="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/config.yaml"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG="${SCRIPT_DIR}/config.yaml"
+
+"${SCRIPT_DIR}/ensure-gh-labels.sh" "$REPO"
 
 gh issue list --repo "wcjordan/${REPO}" --state open --limit 500 \
     --json number,title,author,labels,url \
@@ -32,7 +35,7 @@ for issue in issues:
         result['skipped_author'] += 1
     elif labels & {'backlog', 'skip'}:
         result['skipped_label'].append(issue['number'])
-    elif 'beads-ingested' in labels:
+    elif 'pipeline-ingested' in labels:
         result['skipped_ingested'] += 1
     else:
         result['issues'].append(issue)

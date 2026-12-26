@@ -8,11 +8,13 @@
 
 set -euo pipefail
 
-repo="${1:?Usage: claude-trigger.sh <repo> <beads_task_id> <epic_key> <feature_branch> <gh_issue_number>}"
-beads_task_id="${2:?Usage: claude-trigger.sh <repo> <beads_task_id> <epic_key> <feature_branch> <gh_issue_number>}"
-epic_key="${3:?Usage: claude-trigger.sh <repo> <beads_task_id> <epic_key> <feature_branch> <gh_issue_number>}"
-feature_branch="${4:?Usage: claude-trigger.sh <repo> <beads_task_id> <epic_key> <feature_branch> <gh_issue_number>}"
-gh_issue_number="${5:?Usage: claude-trigger.sh <repo> <beads_task_id> <epic_key> <feature_branch> <gh_issue_number>}"
+repo="${1:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
+beads_task_id="${2:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
+epic_key="${3:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
+feature_branch="${4:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
+gh_issue_number="${5:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
+# beads_task_id may be '-' (placeholder) for GH-only epics with no beads task; pass as empty in payload.
+[[ "$beads_task_id" == "-" ]] && beads_task_id=""
 
 # Convert repo name to env var suffix: hyphens → underscores, lowercase → uppercase
 repo_upper=$(echo "${repo//-/_}" | tr '[:lower:]' '[:upper:]')

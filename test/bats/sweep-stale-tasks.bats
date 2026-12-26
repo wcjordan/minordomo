@@ -522,3 +522,150 @@ MOCK
     [ ! -f "$MOCKS/update-was-called" ]
     echo "$output" | grep -q "Swept 0 stale task(s) to open"
 }
+
+# ===========================================================================
+# GH-issue stale sweep tests
+# ===========================================================================
+#
+# Helpers used in GH sweep tests:
+#   - bd list returns [] (no beads tasks; isolates GH sweep)
+#   - gh mock handles all API calls across sweep + gh-checklist.sh + gh-verify-trusted-edit.sh
+#   - gh-epic-key.sh runs as a real script (pure bash, no gh calls)
+#   - Issue: minordomo#99, title "Test epic" → epic key: minordomo-test_epic-99
+
+_gh_mock_body() {
+    # $1: timeline age comment ("stale" or "fresh")
+    # $2: commit message to return for commits endpoint (empty for not-pushed)
+    local age_comment="$1"
+    local commit_msg="$2"
+
+    if [ "$age_comment" = "stale" ]; then
+        local labeled_ts="2020-01-01T00:00:00Z"
+    else
+        # 1 hour ago
+        local labeled_ts
+        labeled_ts=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+    fi
+
+    local commit_line="$commit_msg"
+
+    cat > "$MOCKS/gh" << MOCK
+#!/usr/bin/env bash
+# Dispatch on first two args
+subcmd="\$1"
+arg2="\$2"
+case "\$subcmd-\$arg2" in
+    pr-list)
+        echo '[]'
+        exit 0
+        ;;
+    issue-comment)
+        touch "$MOCKS/gh-comment-posted"
+        exit 0
+        ;;
+    issue-view)
+        echo '{"labels":[]}'
+        exit 0
+        ;;
+    api---method)
+        # --method DELETE/PATCH/POST: succeed silently
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues\?*)
+        echo '[{"number":99,"title":"Test epic"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/*/issues\?*)
+        # Other repos: no stage-in-progress issues
+        echo '[]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues/99/timeline*)
+        echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"${labeled_ts}"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/commits*)
+        # Return commit message for published-stage check (--jq strips JSON; mock returns raw)
+        echo "${commit_line}"
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/99/timeline*)
+        # gh-verify-trusted-edit.sh: no body_edited events → passes trust check
+        echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"${labeled_ts}"}]'
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/99)
+        # gh-checklist.sh _fetch_body: return body with one unchecked stage
+        echo '{"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Test stage"}'
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/*)
+        # gh-verify-trusted-edit.sh on other sub-paths or labels endpoint
+        echo '[]'
+        exit 0
+        ;;
+    api-/repos/*)
+        echo '[]'
+        exit 0
+        ;;
+esac
+exit 0
+MOCK
+    chmod +x "$MOCKS/gh"
+}
+
+_bd_empty_mock() {
+    cat > "$MOCKS/bd" << 'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+    list) echo '[]' ;;
+    *) exit 0 ;;
+esac
+MOCK
+    chmod +x "$MOCKS/bd"
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: stale stage-in-progress issue — releases claim and posts comment
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: stale stage-in-progress issue releases claim and posts comment" {
+    _bd_empty_mock
+    _gh_mock_body stale ""
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$MOCKS/gh-comment-posted" ]
+    echo "$output" | grep -q "GH sweep: released 1 stale claim(s)"
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: stage already published — ticks checklist and releases claim
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: stage already on feature branch — ticks checklist instead of commenting" {
+    _bd_empty_mock
+    _gh_mock_body stale "Epic-Stage: minordomo-test_epic-99/1"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q "Ticked 1 already-published GH stage(s) and released claim"
+    # Comment is NOT posted for the already-published case
+    [ ! -f "$MOCKS/gh-comment-posted" ]
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: non-stale issue (1 hour old) — not swept
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: non-stale stage-in-progress issue is not reset" {
+    _bd_empty_mock
+    _gh_mock_body fresh ""
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -f "$MOCKS/gh-comment-posted" ]
+    # Neither GH sweep line should appear
+    ! echo "$output" | grep -q "GH sweep: released"
+    ! echo "$output" | grep -q "Ticked"
+}

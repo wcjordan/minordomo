@@ -6,7 +6,7 @@
 #   planning — creates feature branch if missing; resumes task branch if it exists
 #
 # Requires: BEADS_TASK_ID, GH_TOKEN, BASE_BRANCH env vars
-# Exports:  REPO, EPIC_KEY, FEATURE_BRANCH
+# Exports:  REPO, EPIC_KEY, BEADS_STORY_ID, FEATURE_BRANCH, GH_ISSUE_NUMBER, STAGE_NUM
 
 set -euo pipefail
 
@@ -28,16 +28,55 @@ export BEADS_DIR SHARED
 BEADS_DIR="$(pwd)/.beads"
 SHARED="$(pwd)/shared"
 
-# Initialize the minordomo beads workspace so we can look up task details before cloning target.
-[ -d .beads ] && chmod 700 .beads
-bd bootstrap --quiet
-bd dolt show
-bd dolt pull
+# Derive story bead ID, GH_ISSUE_NUMBER, and REPO.
+# Two paths:
+#   GH-only (BEADS_TASK_ID is empty): parse REPO and GH_ISSUE_NUMBER from EPIC_KEY directly.
+#   Beads path (BEADS_TASK_ID is set): initialize the beads workspace, then look up via get-story-key.sh.
+export EPIC_KEY BEADS_STORY_ID REPO GH_ISSUE_NUMBER STAGE_NUM
+BEADS_STORY_ID=""
 
-# Derive EPIC_KEY, GH_ISSUE_NUMBER, and REPO from the Story bead via get-story-key.sh.
-export EPIC_KEY REPO GH_ISSUE_NUMBER
-{ read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } \
-    < <("$(dirname "${BASH_SOURCE[0]}")/get-story-key.sh" "${BEADS_TASK_ID}")
+if [[ -z "${BEADS_TASK_ID:-}" ]]; then
+    # GH-only path: EPIC_KEY is already set by the caller (e.g. from planning Jenkinsfile).
+    # EPIC_KEY format: <repo>-<slug_with_underscores>-<issue_number>
+    # The last segment after '-' is always the numeric issue number; repo is a known prefix.
+    GH_ISSUE_NUMBER="${EPIC_KEY##*-}"
+    epic_without_issue="${EPIC_KEY%-*}"
+    REPO=$(python3 -c "
+import sys, yaml
+with open('$(dirname "${BASH_SOURCE[0]}")/config.yaml') as f:
+    config = yaml.safe_load(f)
+epic_without_issue = '$epic_without_issue'
+for p in config.get('projects', []):
+    repo = p['repo']
+    if epic_without_issue == repo or epic_without_issue.startswith(repo + '-'):
+        print(repo)
+        sys.exit(0)
+sys.exit(1)
+") || {
+        echo "ERROR: could not derive REPO from EPIC_KEY=${EPIC_KEY} — no matching project in config.yaml" >&2
+        exit 1
+    }
+    STAGE_NUM=""
+else
+    # Beads path: initialize the beads workspace so we can look up task details before cloning.
+    [ -d .beads ] && chmod 700 .beads
+    bd bootstrap --quiet
+    bd dolt show
+    bd dolt pull
+
+    { read -r BEADS_STORY_ID; read -r GH_ISSUE_NUMBER; read -r REPO; } \
+        < <("$(dirname "${BASH_SOURCE[0]}")/get-story-key.sh" "${BEADS_TASK_ID}")
+
+    # Attempt to derive GH-based EPIC_KEY from the actual GH issue title.
+    # Falls back to the beads STORY_BEAD_ID if the GH API call fails.
+    GH_ISSUE_TITLE=$(gh api "/repos/wcjordan/${REPO}/issues/${GH_ISSUE_NUMBER}" \
+        | python3 -c "import json,sys; print(json.load(sys.stdin).get('title',''))" 2>/dev/null) || true
+    if [[ -n "${GH_ISSUE_TITLE:-}" ]]; then
+        EPIC_KEY=$("$(dirname "${BASH_SOURCE[0]}")/gh-epic-key.sh" "$REPO" "$GH_ISSUE_NUMBER" "$GH_ISSUE_TITLE")
+    else
+        EPIC_KEY="$BEADS_STORY_ID"
+    fi
+fi
 
 # Wire up git credential helper so plain git commands can auth via GH_TOKEN.
 gh auth setup-git
@@ -54,17 +93,39 @@ GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
 gh repo clone "wcjordan/${REPO}" "${REPO}"
 cd "${REPO}"
 
-export FEATURE_BRANCH="feature/${EPIC_KEY}"
+# Derive PARENT_ID and STAGE_NUM from the stage bead (beads path only).
+PARENT_ID=""
+if [[ -n "${BEADS_TASK_ID:-}" ]]; then
+    _BEAD_JSON=$(bd show "${BEADS_TASK_ID}" --json)
+    PARENT_ID=$(echo "$_BEAD_JSON" | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('parent') or '')")
+    STAGE_NUM=$(echo "$_BEAD_JSON" | python3 -c "
+import json, sys, re
+t = json.load(sys.stdin)
+title = t[0].get('title', '')
+m = re.search(r'Stage (\d+):', title)
+print(m.group(1) if m else '')
+" 2>/dev/null) || STAGE_NUM=""
+fi
 
-# Derive PARENT_ID for the CLOSED_SIBLINGS check in worker mode.
-PARENT_ID=$(bd show "${BEADS_TASK_ID}" --json | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('parent') or '')")
+# FEATURE_BRANCH: prefer the new EPIC_KEY-based name, but fall back to the old BEADS_STORY_ID
+# name when the old branch already exists on the remote (avoids breaking an in-flight PR).
+export FEATURE_BRANCH
+FEATURE_BRANCH="feature/${EPIC_KEY}"
+if ! git ls-remote --exit-code origin "${FEATURE_BRANCH}" > /dev/null 2>&1; then
+    OLD_FEATURE="feature/${BEADS_STORY_ID}"
+    if [[ "${OLD_FEATURE}" != "${FEATURE_BRANCH}" ]] \
+            && git ls-remote --exit-code origin "${OLD_FEATURE}" > /dev/null 2>&1; then
+        FEATURE_BRANCH="$OLD_FEATURE"
+    fi
+fi
 
-echo "Derived REPO=${REPO} EPIC_KEY=${EPIC_KEY} FEATURE_BRANCH=${FEATURE_BRANCH}"
+echo "Derived REPO=${REPO} EPIC_KEY=${EPIC_KEY} BEADS_STORY_ID=${BEADS_STORY_ID} FEATURE_BRANCH=${FEATURE_BRANCH} STAGE_NUM=${STAGE_NUM}"
 
 # Reset HEAD to avoid conflicts when switching branches. This is a no-op if the repo is already clean.
 git reset --hard
 
 # Feature branch: planning creates it from main if missing; worker assumes it exists.
+# FEATURE_BRANCH was already resolved above (new EPIC_KEY form or old BEADS_STORY_ID fallback).
 if [[ "$MODE" == "planning" ]]; then
     if git ls-remote --exit-code origin "${FEATURE_BRANCH}" > /dev/null 2>&1; then
         git checkout "${FEATURE_BRANCH}"
@@ -101,11 +162,26 @@ fi
 # planning on the same task (research notes from the first run must survive). Workers stay on the
 # feature branch: publish-stage.sh turns each stage into one commit there, and work from a failed
 # stage goes to a partial/ branch instead, so a retry always starts clean.
+# Branch name uses task/${EPIC_KEY} (GH form); if old task/${BEADS_TASK_ID} exists and the new
+# form doesn't, check out the old branch and rename it.
 if [[ "$MODE" == "planning" ]]; then
-    if git ls-remote --exit-code origin "task/${BEADS_TASK_ID}" > /dev/null 2>&1; then
-        git checkout "task/${BEADS_TASK_ID}"
+    NEW_TASK_BRANCH="task/${EPIC_KEY}"
+    if git ls-remote --exit-code origin "${NEW_TASK_BRANCH}" > /dev/null 2>&1; then
+        git checkout "${NEW_TASK_BRANCH}"
         git pull
+    elif [[ -n "${BEADS_TASK_ID:-}" ]]; then
+        OLD_TASK_BRANCH="task/${BEADS_TASK_ID}"
+        if [[ "${OLD_TASK_BRANCH}" != "${NEW_TASK_BRANCH}" ]] \
+                && git ls-remote --exit-code origin "${OLD_TASK_BRANCH}" > /dev/null 2>&1; then
+            git checkout "${OLD_TASK_BRANCH}"
+            git pull
+            git branch -m "${NEW_TASK_BRANCH}"
+            git push -q origin "HEAD:refs/heads/${NEW_TASK_BRANCH}"
+            git push -q origin --delete "${OLD_TASK_BRANCH}" || true
+        else
+            git checkout -b "${NEW_TASK_BRANCH}"
+        fi
     else
-        git checkout -b "task/${BEADS_TASK_ID}"
+        git checkout -b "${NEW_TASK_BRANCH}"
     fi
 fi

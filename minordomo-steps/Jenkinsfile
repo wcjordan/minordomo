@@ -8,6 +8,7 @@ def GAR_REPO = "${GAR_HOST}/${env.GCP_PROJECT}/default-gar"
 
 properties([parameters([
     string(name: 'BEADS_TASK_ID', description: 'Beads stage task ID to start from (first or resumption)', trim: true),
+    string(name: 'EPIC_KEY', description: 'Epic key (used in GH-based stage launch; supersedes BEADS_TASK_ID in Stage 7)', trim: true),
 ])])
 
 def workerPodYaml = """
@@ -75,10 +76,19 @@ timestamps {
 
                                         # We are now inside \${REPO}/. SHARED and BEADS_DIR are absolute paths.
 
+                                        # Resolve the starting task ID: BEADS_TASK_ID takes precedence; EPIC_KEY
+                                        # is accepted as a beads task ID during the GH-based transition (Stage 7
+                                        # will use EPIC_KEY to drive GH-checklist-based stage iteration instead).
+                                        STARTING_TASK_ID="${params.BEADS_TASK_ID ?: params.EPIC_KEY}"
+                                        if [[ -z "\$STARTING_TASK_ID" ]]; then
+                                            echo "ERROR: neither BEADS_TASK_ID nor EPIC_KEY was provided" >&2
+                                            exit 1
+                                        fi
+
                                         # Derive the Story bead ID from the starting task.
-                                        STORY_BEAD_ID=\$(bd show "${params.BEADS_TASK_ID}" --json | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('parent') or '')")
+                                        STORY_BEAD_ID=\$(bd show "\$STARTING_TASK_ID" --json | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('parent') or '')")
                                         if [[ -z "\$STORY_BEAD_ID" ]]; then
-                                            echo "ERROR: could not derive STORY_BEAD_ID from task ${params.BEADS_TASK_ID}" >&2
+                                            echo "ERROR: could not derive STORY_BEAD_ID from task \$STARTING_TASK_ID" >&2
                                             exit 1
                                         fi
 
@@ -92,13 +102,13 @@ timestamps {
                                         # Find the index of the starting task in the ordered list.
                                         START_INDEX=-1
                                         for i in "\${!STAGE_ARRAY[@]}"; do
-                                            if [[ "\${STAGE_ARRAY[\$i]}" == "${params.BEADS_TASK_ID}" ]]; then
+                                            if [[ "\${STAGE_ARRAY[\$i]}" == "\$STARTING_TASK_ID" ]]; then
                                                 START_INDEX=\$i
                                                 break
                                             fi
                                         done
                                         if [[ \$START_INDEX -eq -1 ]]; then
-                                            echo "ERROR: starting task ${params.BEADS_TASK_ID} not found in stage list for \$STORY_BEAD_ID" >&2
+                                            echo "ERROR: starting task \$STARTING_TASK_ID not found in stage list for \$STORY_BEAD_ID" >&2
                                             exit 1
                                         fi
 
