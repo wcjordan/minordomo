@@ -7,7 +7,7 @@ setup() {
     SCRIPT="$REPO_ROOT/shared/check-work-needed.py"
     export S="$BATS_TEST_TMPDIR/state"
     mkdir -p "$S" "$BATS_TEST_TMPDIR/mocks"
-    for f in issues open in_progress ready children merged epic_prs planning_issues; do echo '[]' > "$S/$f"; done
+    for f in issues open in_progress ready children merged epic_prs planning_issues plan_awaiting_review; do echo '[]' > "$S/$f"; done
     echo '{"labels":[]}' > "$S/labels"
 
     cat > "$BATS_TEST_TMPDIR/mocks/bd" <<'MOCK'
@@ -38,6 +38,8 @@ case "$*" in
     "api --method POST "*"/labels"*) ;;
     "api repos/wcjordan/chalk/issues?labels=state:planning"*) cat "$S/planning_issues" ;;
     "api repos/wcjordan/"*"/issues?labels=state:planning"*) echo '[]' ;;
+    "api repos/wcjordan/chalk/issues?labels=state:plan-awaiting-review"*) cat "$S/plan_awaiting_review" ;;
+    "api repos/wcjordan/"*"/issues?labels=state:plan-awaiting-review"*) echo '[]' ;;
     *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -165,4 +167,22 @@ CLOSED='[{"id":"s1.1","title":"Stage 1: A","status":"closed"}]'
     run python3 "$SCRIPT"
     [ "$status" -eq 0 ]
     [[ "$output" == *check_merged_plans* ]]
+}
+
+@test "step 6: GH state:plan-awaiting-review plan PR merged: proceed" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:plan-awaiting-review"}]}]' > "$S/plan_awaiting_review"
+    echo '[{"number":3}]' > "$S/merged"
+    assert_proceed "GH issue chalk#7 plan PR merged"
+}
+@test "step 6: GH state:plan-awaiting-review plan PR not merged: skip" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:plan-awaiting-review"}]}]' > "$S/plan_awaiting_review"
+    assert_skip
+}
+@test "step 6: GH plan PR merged takes precedence over beads plan: proceed with GH reason" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:plan-awaiting-review"}]}]' > "$S/plan_awaiting_review"
+    echo '[{"id":"s1.0","title":"Plan: X"}]' > "$S/in_progress"
+    echo '[{"number":3}]' > "$S/merged"
+    run python3 "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"GH issue chalk#7 plan PR merged"* ]]
 }

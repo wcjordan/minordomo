@@ -137,10 +137,40 @@ def check_ready_tasks(_config):
             yield f"stage {task['id']} can be launched"
 
 
-def check_merged_plans(_config):
+def check_merged_plans(config):
+    seen_issue_numbers = set()
+
+    # Primary: GH issues with state:plan-awaiting-review whose planning PR is merged.
+    for project in config["projects"]:
+        repo = project["repo"]
+        issues = run_json("gh", "api",
+                          f"repos/wcjordan/{repo}/issues?labels=state:plan-awaiting-review&state=open&per_page=100",
+                          "--paginate")
+        for issue in issues:
+            num = issue["number"]
+            title = issue.get("title", "")
+            seen_issue_numbers.add(num)
+            epic_key = run(SHARED / "gh-epic-key.sh", repo, str(num), title).strip()
+            merged = run_json("gh", "pr", "list",
+                              "--repo", f"wcjordan/{repo}",
+                              "--head", f"task/{epic_key}",
+                              "--state", "merged",
+                              "--json", "number")
+            if merged:
+                yield f"GH issue {repo}#{num} plan PR merged"
+                return
+
+    # Fallback: beads in-progress plan tasks not already covered by a GH entry.
     for task in run_json(SHARED / "list-plan-beads.sh", "--status=in_progress"):
+        try:
+            _, issue_number, _ = story_info(task["id"])
+            if int(issue_number) in seen_issue_numbers:
+                continue
+        except Exception:
+            pass
         if plan_pr_merged(task):
             yield f"plan PR for {task['id']} merged"
+            return
 
 
 def check_stories(config):
