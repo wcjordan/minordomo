@@ -20,13 +20,15 @@ Majordomo triggers one routine per target repo. Each routine:
 - Receives task parameters via fire payload
 - Runs against a single target repo (which auto-loads its `CLAUDE.md` and `.claude/settings.json`)
 
-The five repos currently tracked by Majordomo are: `minordomo`, `chalk`, `gcp-setup`, `forester`, `number-quest`.
+The four repos currently tracked by Majordomo are: `minordomo`, `chalk`, `gcp-setup`, `number-quest`.
+
+`forester` is commented out in `shared/config.yaml` because it has no routine. To bring it back, complete Steps 1–4 for it (credential suffix `FORESTER`), then uncomment it.
 
 ---
 
 ## Step 1: Create One Routine Per Target Repo
 
-Repeat the following steps for each of the five repos.
+Repeat the following steps for each of the four repos.
 
 1. Go to `https://claude.ai/code/routines` and click **New scheduled task**.
 2. **Name:** `minordomo-planner-<repo>` (e.g. `minordomo-planner-chalk`).
@@ -59,7 +61,6 @@ The `<UPPER_REPO>` suffix is the repo name uppercased with hyphens replaced by u
 | `minordomo` | `MINORDOMO` |
 | `chalk` | `CHALK` |
 | `gcp-setup` | `GCP_SETUP` |
-| `forester` | `FORESTER` |
 | `number-quest` | `NUMBER_QUEST` |
 
 **Examples:**
@@ -85,8 +86,6 @@ environment {
     CLAUDE_ROUTINE_TOKEN_CHALK         = credentials('CLAUDE_ROUTINE_TOKEN_CHALK')
     CLAUDE_ROUTINE_FIRE_URL_GCP_SETUP  = credentials('CLAUDE_ROUTINE_FIRE_URL_GCP_SETUP')
     CLAUDE_ROUTINE_TOKEN_GCP_SETUP     = credentials('CLAUDE_ROUTINE_TOKEN_GCP_SETUP')
-    CLAUDE_ROUTINE_FIRE_URL_FORESTER   = credentials('CLAUDE_ROUTINE_FIRE_URL_FORESTER')
-    CLAUDE_ROUTINE_TOKEN_FORESTER      = credentials('CLAUDE_ROUTINE_TOKEN_FORESTER')
     CLAUDE_ROUTINE_FIRE_URL_NUMBER_QUEST = credentials('CLAUDE_ROUTINE_FIRE_URL_NUMBER_QUEST')
     CLAUDE_ROUTINE_TOKEN_NUMBER_QUEST  = credentials('CLAUDE_ROUTINE_TOKEN_NUMBER_QUEST')
 }
@@ -112,7 +111,7 @@ To check in each repo:
 
 ## Step 5: Switch the Config
 
-Once all five routines are created and credentials are stored in Jenkins, enable cloud planning:
+Once all four routines are created and credentials are stored in Jenkins, enable cloud planning:
 
 ```yaml
 # shared/config.yaml
