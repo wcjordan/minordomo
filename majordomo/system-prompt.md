@@ -147,12 +147,34 @@ Planning Tasks are beads tasks whose title starts with `"Plan:"`.
       - Log: `{"decision": "skip_planning_agent", "reason": "higher_priority_impl_work_available", "planning_priority": <value>, "best_impl_priority": <value>}`
       - Set `planning_agent_launched: false`
       - Skip to Step 6 — do not transition the planning task, do not trigger Jenkins, do not claim the beads task
-   e. Otherwise: proceed with planning agent launch. Trigger the planning Jenkins job:
-      ```bash
-      shared/jenkins-trigger.sh minordomo-plan "<beads_plan_id>"
-      ```
+   e. Otherwise: proceed with planning agent launch. Read `planning_mode` from config (loaded in Step 1; defaults to `jenkins` if absent).
 
-3. After the Jenkins trigger, claim the beads Plan bead:
+   **If `planning_mode` is `jenkins` (or absent):**
+   - Trigger the planning Jenkins job:
+     ```bash
+     shared/jenkins-trigger.sh minordomo-plan "<beads_plan_id>"
+     ```
+   - Then proceed to step 3 to claim the bead.
+
+   **If `planning_mode` is `claude`:**
+   1. Derive `FEATURE_BRANCH` as `feature/<EPIC_KEY>`.
+   2. Trigger the cloud routine:
+      ```bash
+      SESSION_URL=$(shared/claude-trigger.sh "<repo>" "<beads_plan_id>" "<epic_key>" "feature/<epic_key>" "<gh_issue_number>")
+      ```
+   3. On error (non-zero exit from `claude-trigger.sh`): log the error, set `planning_agent_launched: false`, skip to Step 6 — do not claim the bead.
+   4. On success: post the session URL on the GitHub issue (failure to post is logged but does not block):
+      ```bash
+      gh issue comment "<gh_issue_number>" --repo "wcjordan/<repo>" --body "Planning session started: <SESSION_URL>"
+      ```
+   5. Claim the bead:
+      ```bash
+      shared/beads-write.sh update "<beads_plan_id>" --claim
+      ```
+      If the claim fails, log a warning and continue — the trigger already succeeded.
+   6. Record `planning_agent_launched: true` and skip to step 4.
+
+3. (jenkins mode) After the Jenkins trigger, claim the beads Plan bead:
    ```bash
    shared/beads-write.sh update "<beads_plan_id>" --claim
    ```
