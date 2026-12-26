@@ -41,7 +41,7 @@ EOF
     [[ "$output" == *"https://claude.ai/code/sessions/abc123"* ]]
 }
 
-@test "claude-trigger: sends bearer token and beta header" {
+@test "claude-trigger: sends bearer token, version and beta headers" {
     cat > "$TMP_DIR/curl" << 'EOF'
 #!/usr/bin/env bash
 echo "$@" >> "$TMP_DIR/curl_args"
@@ -60,6 +60,7 @@ EOF
     [ "$status" -eq 0 ]
     grep -q "Bearer test-token" "$TMP_DIR/curl_args"
     grep -q "anthropic-beta" "$TMP_DIR/curl_args"
+    grep -q "anthropic-version: 2023-06-01" "$TMP_DIR/curl_args"
 }
 
 @test "claude-trigger: converts hyphenated repo name to env var" {

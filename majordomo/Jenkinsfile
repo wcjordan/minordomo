@@ -42,6 +42,18 @@ pipeline {
                 DISCORD_WEBHOOK_URL     = credentials('discord-webhook-url')
                 // Prereq: create a Jenkins "Secret text" credential named 'claude-org-id'.
                 CLAUDE_ORG_ID           = credentials('claude-org-id')
+                // Prereq: create these Jenkins "Secret text" credentials, one pair per repo in shared/config.yaml.
+                // Read by shared/claude-trigger.sh; see docs/setup/claude-cloud-planner-setup.md.
+                CLAUDE_ROUTINE_FIRE_URL_MINORDOMO    = credentials('CLAUDE_ROUTINE_FIRE_URL_MINORDOMO')
+                CLAUDE_ROUTINE_TOKEN_MINORDOMO       = credentials('CLAUDE_ROUTINE_TOKEN_MINORDOMO')
+                CLAUDE_ROUTINE_FIRE_URL_CHALK        = credentials('CLAUDE_ROUTINE_FIRE_URL_CHALK')
+                CLAUDE_ROUTINE_TOKEN_CHALK           = credentials('CLAUDE_ROUTINE_TOKEN_CHALK')
+                CLAUDE_ROUTINE_FIRE_URL_GCP_SETUP    = credentials('CLAUDE_ROUTINE_FIRE_URL_GCP_SETUP')
+                CLAUDE_ROUTINE_TOKEN_GCP_SETUP       = credentials('CLAUDE_ROUTINE_TOKEN_GCP_SETUP')
+                CLAUDE_ROUTINE_FIRE_URL_FORESTER     = credentials('CLAUDE_ROUTINE_FIRE_URL_FORESTER')
+                CLAUDE_ROUTINE_TOKEN_FORESTER        = credentials('CLAUDE_ROUTINE_TOKEN_FORESTER')
+                CLAUDE_ROUTINE_FIRE_URL_NUMBER_QUEST = credentials('CLAUDE_ROUTINE_FIRE_URL_NUMBER_QUEST')
+                CLAUDE_ROUTINE_TOKEN_NUMBER_QUEST    = credentials('CLAUDE_ROUTINE_TOKEN_NUMBER_QUEST')
             }
             options {
                 timeout(time: 60, unit: 'MINUTES')

@@ -42,6 +42,7 @@ trap 'rm -f "$tmp_body"' EXIT
 http_code=$(curl -s -o "$tmp_body" -w "%{http_code}" -X POST \
     -H "Authorization: Bearer ${token}" \
     -H "Content-Type: application/json" \
+    -H "anthropic-version: 2023-06-01" \
     -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
     --data "$payload" \
     "$fire_url") || {
