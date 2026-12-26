@@ -34,6 +34,7 @@ case "$*" in
     "pr list "*"--head task/"*"--state merged"*) cat "$S/merged" ;;
     "pr list "*"--head feature/s1 --state all"*) cat "$S/epic_prs" ;;
     "api "*"/contents/"*) [ -f "$S/spec_exists" ] ;;
+    "api --method POST "*"/labels"*) ;;
     *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -51,7 +52,7 @@ CLOSED='[{"id":"s1.1","title":"Stage 1: A","status":"closed"}]'
 @test "nothing anywhere: skip" { assert_skip; }
 
 @test "step 3: new issue: proceed" { issue wcjordan ''; assert_proceed "new issue chalk#5"; }
-@test "step 3: ingested issue: skip" { issue wcjordan '{"name":"beads-ingested"}'; assert_skip; }
+@test "step 3: ingested issue: skip" { issue wcjordan '{"name":"pipeline-ingested"}'; assert_skip; }
 @test "step 3: backlog issue: skip" { issue wcjordan '{"name":"backlog"}'; assert_skip; }
 @test "step 3: issue from an unknown author: skip" { issue stranger ''; assert_skip; }
 

@@ -61,7 +61,7 @@ Run schedule and usage checks. Capture each script's stdout (JSON) and exit code
 
 ---
 
-### Step 3: Poll GitHub Issues → Create Beads Tasks
+### Step 3: Poll GitHub Issues → Apply Pipeline Labels
 
 For each project in config:
 
@@ -69,34 +69,35 @@ For each project in config:
    ```bash
    shared/list-new-issues.sh <repo>
    ```
-   The script only returns open issues whose author is in `allowed_gh_users`, and leaves out issues labelled `backlog`, `skip` or `beads-ingested` (idempotency gate). Do not create beads tasks for, or label, any issue it leaves out.
+   The script ensures pipeline labels exist on the repo, then returns open issues whose author is in `allowed_gh_users`, leaving out issues labelled `backlog`, `skip`, or `pipeline-ingested` (idempotency gate). Do not label any issue it leaves out.
 2. If the script fails, log a per-repo error and continue to the next project.
 3. For each entry in `issues`:
-   a. Determine priority from the issue's labels using `extract_priority`:
+   a. Apply `pipeline-ingested` label:
+      ```bash
+      shared/gh-state-label.sh set <repo> <number> pipeline-ingested
+      ```
+      If this call fails, log the per-issue error (`gh_label_failed`) and continue to the next issue; do not abort processing of other issues.
+   b. Apply `state:planning` label:
+      ```bash
+      shared/gh-state-label.sh set <repo> <number> state:planning
+      ```
+      If this call fails, log the per-issue error (`gh_label_failed`) and continue; do not abort processing of other issues.
+   c. Set priority: derive `PRIORITY` from the issue's labels using `extract_priority`:
       ```bash
       LABELS_JSON=$(echo "$issue" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['labels']))")
       PRIORITY=$(extract_priority "$LABELS_JSON")
       ```
-      where `issue` is the JSON object from the script's `issues` array. Defaults to `P2` if no `P0`–`P4` label is found.
-   b. Create beads tasks — shell-quote titles to handle spaces and special characters:
-      1. Create the Story bead and capture its ID:
-         ```bash
-         BEADS_STORY_ID=$(shared/beads-write.sh create "Story: <issue title>" --priority <priority> --description "GH Issue: <issue url>" --json | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))")
-         ```
-         If this call fails or `BEADS_STORY_ID` is empty, log the per-issue error (`beads_story_task_creation_failed`) and continue to the next issue; do not abort processing of other issues.
-      2. Create the Plan bead as a child of the Story:
-         ```bash
-         shared/beads-write.sh create "Plan: <issue title>" --parent "$BEADS_STORY_ID" --priority <priority> --description "GH Issue: <issue url>"
-         ```
-         If this call fails, log the per-issue error (`beads_plan_task_creation_failed`) and continue; do not abort processing of other issues.
-   c. Apply the `beads-ingested` label: `gh issue edit <number> --repo wcjordan/<repo> --add-label beads-ingested`
+      Defaults to `P2` if no `P0`–`P4` label is found. If no priority label is already present on the issue, apply the derived label:
+      ```bash
+      shared/gh-state-label.sh set <repo> <number> <PRIORITY>
+      ```
 
 Record in the step log:
 - Total issues fetched per repo (`total`)
 - Issue numbers skipped with reason `backlog_or_skip_label` (`skipped_label`)
 - Number of issues skipped because they are already ingested (`skipped_ingested`)
-- Issues processed (beads tasks created)
-- Beads task creation errors (per-issue; do not abort the whole step)
+- Issues processed (labels applied)
+- Label errors (per-issue; do not abort the whole step)
 - Any other per-issue errors (log and continue; do not abort the whole step)
 
 ---
