@@ -7,7 +7,7 @@ setup() {
     SCRIPT="$REPO_ROOT/shared/check-work-needed.py"
     export S="$BATS_TEST_TMPDIR/state"
     mkdir -p "$S" "$BATS_TEST_TMPDIR/mocks"
-    for f in issues open in_progress ready children merged epic_prs; do echo '[]' > "$S/$f"; done
+    for f in issues open in_progress ready children merged epic_prs planning_issues; do echo '[]' > "$S/$f"; done
     echo '{"labels":[]}' > "$S/labels"
 
     cat > "$BATS_TEST_TMPDIR/mocks/bd" <<'MOCK'
@@ -31,10 +31,13 @@ case "$*" in
     "issue list --repo wcjordan/chalk "*) cat "$S/issues" ;;
     "issue list "*) echo '[]' ;;
     "issue view 5 --repo wcjordan/chalk "*) cat "$S/labels" ;;
+    "issue view 7 --repo wcjordan/chalk "*) cat "$S/labels" ;;
     "pr list "*"--head task/"*"--state merged"*) cat "$S/merged" ;;
     "pr list "*"--head feature/s1 --state all"*) cat "$S/epic_prs" ;;
     "api "*"/contents/"*) [ -f "$S/spec_exists" ] ;;
     "api --method POST "*"/labels"*) ;;
+    "api repos/wcjordan/chalk/issues?labels=state:planning"*) cat "$S/planning_issues" ;;
+    "api repos/wcjordan/"*"/issues?labels=state:planning"*) echo '[]' ;;
     *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -121,6 +124,33 @@ CLOSED='[{"id":"s1.1","title":"Stage 1: A","status":"closed"}]'
     echo "$STORY" > "$S/open"; echo "$CLOSED" > "$S/children"
     echo '[{"number":9,"url":"u","state":"MERGED","isDraft":false}]' > "$S/epic_prs"
     assert_proceed "has a merged PR"
+}
+
+@test "step 5: GH state:planning issue: proceed" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:planning"},{"name":"P2"}]}]' > "$S/planning_issues"
+    assert_proceed "GH issue chalk#7 is ready for planning"
+}
+@test "step 5: GH state:planning issue awaiting input: skip" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:planning"}]}]' > "$S/planning_issues"
+    echo '{"labels":[{"name":"needs-input"}]}' > "$S/labels"
+    assert_skip
+}
+@test "step 5: GH state:planning issue from unknown author: skip" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"stranger"},"labels":[{"name":"state:planning"}]}]' > "$S/planning_issues"
+    assert_skip
+}
+@test "step 5: GH planning issue deferred by higher-priority impl work: skip" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:planning"},{"name":"P2"}]}]' > "$S/planning_issues"
+    echo '[{"id":"s1.2","title":"Stage 2: B","priority":0,"parent":"s1"}]' > "$S/ready"
+    echo '[{"id":"s1.1","title":"Stage 1: A","status":"in_progress"}]' > "$S/children"
+    assert_skip
+}
+@test "step 5: GH planning issue preferred over beads plan when present: proceed with GH reason" {
+    echo '[{"number":7,"title":"My epic","author":{"login":"wcjordan"},"labels":[{"name":"state:planning"},{"name":"P2"}]}]' > "$S/planning_issues"
+    echo '[{"id":"s1.0","title":"Plan: X","priority":2}]' > "$S/open"
+    run python3 "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"GH issue chalk#7"* ]]
 }
 
 @test "GitHub unreachable: proceed with warnings" {

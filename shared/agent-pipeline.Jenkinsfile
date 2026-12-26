@@ -7,7 +7,8 @@ def agentPromptPath = (AGENT_MODE == 'planning') ? '../minordomo-plan/system-pro
                                                   : '../minordomo-step/system-prompt.md'
 
 properties([parameters([
-    string(name: 'BEADS_TASK_ID', description: 'Beads task ID for this pipeline run', trim: true),
+    string(name: 'EPIC_KEY', description: 'Epic key for this pipeline run (planning agent and new worker path)', trim: true),
+    string(name: 'BEADS_TASK_ID', description: 'Beads task ID for this pipeline run (legacy; superseded by EPIC_KEY)', trim: true),
     booleanParam(name: 'INTERACTIVE_MODE', defaultValue: true, description: 'Run worker interactively (worker stage only)')
 ])])
 

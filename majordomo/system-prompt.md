@@ -117,71 +117,99 @@ Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stage bea
 
 ### Step 5: Evaluate Planning Tasks
 
-Planning Tasks are beads tasks whose title starts with `"Plan:"`.
+Build a unified candidate list from two sources: GH issues with `state:planning` label (primary)
+and open beads Plan tasks (fallback for in-flight beads epics). Dedup by GH issue number, prefer
+the GH entry. Launch at most one planning agent per Majordomo run.
 
-1. **Query open Plan beads:**
+1. **Query GH planning issues (primary source):**
+   For each project in config:
+   ```bash
+   gh api "repos/wcjordan/<repo>/issues?labels=state:planning&state=open&per_page=100" --paginate
+   ```
+   Filter to issues whose `author.login` is in `allowed_gh_users`. For each matching issue:
+   - Derive `EPIC_KEY`:
+     ```bash
+     shared/gh-epic-key.sh "<repo>" "<issue_number>" "<issue_title>"
+     ```
+   - Extract `priority` from the issue labels using `extract_priority <labels_json>`.
+   - Check `needs-input` label: if present, log a per-issue skip (reason: `"needs_input"`) and exclude.
+   - Add to candidate list: `{epic_key, priority, issue_number, repo, source: "gh"}`.
+
+2. **Query beads Plan tasks (fallback source):**
    ```bash
    shared/list-plan-beads.sh
    ```
-   For each candidate Plan bead:
-   a. Derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `repo`:
+   For each Plan bead:
+   a. Derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `REPO`:
       ```bash
       { read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } < <(shared/get-story-key.sh "<plan_bead_id>")
       ```
-   b. Check whether the GH Issue carries the `needs-input` label:
+   b. If the GH issue number already appears in the GH candidate list: skip this bead (GH entry takes precedence).
+   c. Migrate the bead to GH tracking (idempotent):
       ```bash
-      if has_needs_input <repo> <issue-number>; then
+      shared/gh-migrate-epic.sh "<plan_bead_id_parent>"
       ```
-      If `needs-input`: log a per-task skip (reason: `"needs_input"`) and exclude this task.
-   c. Otherwise include the task in the candidate list with its `priority` (integer from beads) and `id`.
+      This applies `pipeline-ingested` + `state:planning` labels if not already present.
+      If migration fails: log a per-task warning and skip this bead.
+   d. Check `needs-input` label: if present, log a per-task skip (reason: `"needs_input"`) and exclude.
+   e. Add to candidate list: `{epic_key, priority, issue_number, repo, source: "beads", beads_plan_id: "<id>"}`.
 
-2. **Pick the highest-priority eligible task** — lowest `priority` integer (0=P0 best), then earliest created (lowest beads ID). Do not transition or trigger yet.
+3. **Pick the highest-priority eligible candidate** — lowest `priority` integer (0=P0 best), then
+   earliest by issue number (ascending). Do not transition or trigger yet.
+   If no eligible candidates: log `{"step": "eval_planning_tasks", "status": "ok", "planning_agent_launched": false, "message": "no eligible planning tasks"}` and skip to Step 6.
 
-2a. **Priority guard — check for higher-priority implementation work in beads:**
+4. **Priority guard — check for higher-priority implementation work in beads:**
    a. Query beads for eligible implementation tasks:
       ```bash
       shared/list-impl-tasks-ready.sh
       ```
    b. Compute `best_impl_priority`: the minimum `.priority` value across all returned tasks. If no tasks returned, `best_impl_priority = 4`.
-   c. `planning_priority` is the selected Plan bead's `.priority` field.
+   c. `planning_priority` is the selected candidate's `.priority` field.
    d. If `best_impl_priority < planning_priority`:
       - Log: `{"decision": "skip_planning_agent", "reason": "higher_priority_impl_work_available", "planning_priority": <value>, "best_impl_priority": <value>}`
       - Set `planning_agent_launched: false`
-      - Skip to Step 6 — do not transition the planning task, do not trigger Jenkins, do not claim the beads task
+      - Skip to Step 6 — do not transition the task, do not trigger Jenkins, do not claim the beads task
    e. Otherwise: proceed with planning agent launch. Read `planning_mode` from config (loaded in Step 1; defaults to `jenkins` if absent).
+
+5. **Apply `state:plan-awaiting-review` label** (do before triggering to avoid a race condition):
+   ```bash
+   shared/gh-state-label.sh set "<repo>" "<issue_number>" state:plan-awaiting-review
+   shared/gh-state-label.sh remove "<repo>" "<issue_number>" state:planning
+   ```
+   If either label call fails: log the error, set `planning_agent_launched: false`, skip to Step 6.
+
+6. **Launch the planning agent.** Read `planning_mode` from config.
 
    **If `planning_mode` is `jenkins` (or absent):**
    - Trigger the planning Jenkins job:
      ```bash
-     shared/jenkins-trigger.sh minordomo-plan "<beads_plan_id>"
+     shared/jenkins-trigger.sh minordomo-plan "<EPIC_KEY>"
      ```
-   - Then proceed to step 3 to claim the bead.
+   - Then proceed to step 7.
 
    **If `planning_mode` is `claude`:**
-   1. Derive `FEATURE_BRANCH` as `feature/<EPIC_KEY>`.
-   2. Trigger the cloud routine:
+   1. Trigger the cloud routine. For beads-sourced candidates pass the beads plan ID; for GH-only
+      candidates pass `-` as the placeholder beads task ID:
       ```bash
-      SESSION_URL=$(shared/claude-trigger.sh "<repo>" "<beads_plan_id>" "<epic_key>" "feature/<epic_key>" "<gh_issue_number>")
+      BEADS_PLAN_ARG="<beads_plan_id_or_dash>"
+      SESSION_URL=$(shared/claude-trigger.sh "<repo>" "$BEADS_PLAN_ARG" "<epic_key>" "feature/<epic_key>" "<gh_issue_number>")
       ```
-   3. On error (non-zero exit from `claude-trigger.sh`): log the error, set `planning_agent_launched: false`, skip to Step 6 — do not claim the bead.
-   4. On success: post the session URL on the GitHub issue (failure to post is logged but does not block):
+   2. On error (non-zero exit from `claude-trigger.sh`): log the error, roll back the state label
+      transition (`state:planning` re-added, `state:plan-awaiting-review` removed), set
+      `planning_agent_launched: false`, skip to Step 6 — do not claim the bead.
+   3. On success: post the session URL on the GitHub issue (failure to post is logged but does not block):
       ```bash
       gh issue comment "<gh_issue_number>" --repo "wcjordan/<repo>" --body "Planning session started: <SESSION_URL>"
       ```
-   5. Claim the bead:
-      ```bash
-      shared/beads-write.sh update "<beads_plan_id>" --claim
-      ```
-      If the claim fails, log a warning and continue — the trigger already succeeded.
-   6. Record `planning_agent_launched: true` and skip to step 4.
+   4. Skip to step 7 (claim, if applicable).
 
-3. (jenkins mode) After the Jenkins trigger, claim the beads Plan bead:
+7. **For beads-sourced candidates only:** claim the beads Plan bead:
    ```bash
    shared/beads-write.sh update "<beads_plan_id>" --claim
    ```
-   If the claim fails, log a warning and continue — the Jenkins trigger already succeeded.
+   If the claim fails, log a warning and continue — the trigger already succeeded.
 
-4. Record `planning_agent_launched: true` in the step log
+8. Record `planning_agent_launched: true` in the step log.
 
 If a planning agent was launched, record `planning_agent_launched: true` in the step log — Step 8 checks this to decide whether to launch a worker.
 

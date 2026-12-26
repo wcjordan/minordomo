@@ -51,6 +51,48 @@ EOF
     grep -q "https://" "$TMP_DIR/curl_args"
 }
 
+@test "jenkins-trigger: URL contains EPIC_KEY parameter" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+echo "201"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-plan" "minordomo-replace_beads-436"
+    [ "$status" -eq 0 ]
+    grep -q "EPIC_KEY=minordomo-replace_beads-436" "$TMP_DIR/curl_args"
+}
+
+@test "jenkins-trigger: appends START_STAGE_NUM when third argument is given" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+echo "201"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-steps" "minordomo-replace_beads-436" "3"
+    [ "$status" -eq 0 ]
+    grep -q "START_STAGE_NUM=3" "$TMP_DIR/curl_args"
+}
+
+@test "jenkins-trigger: does not append START_STAGE_NUM when third argument is absent" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+echo "201"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-plan" "minordomo-replace_beads-436"
+    [ "$status" -eq 0 ]
+    ! grep -q "START_STAGE_NUM" "$TMP_DIR/curl_args"
+}
+
 @test "jenkins-trigger: passes Content-Length: 0 header to curl" {
     cat > "$TMP_DIR/curl" << 'EOF'
 #!/usr/bin/env bash
