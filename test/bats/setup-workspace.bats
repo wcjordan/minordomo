@@ -45,6 +45,9 @@ case "$1 $2" in
     # gh repo clone wcjordan/REPO REPO  → args: $3=wcjordan/REPO $4=REPO
     git clone "$REMOTE" "$4" -q
     ;;
+  "api /repos/wcjordan/minordomo/issues/1")
+    echo '{"title":"Test feature","number":1}'
+    ;;
   *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -93,24 +96,43 @@ MOCK
 @test "planning mode: exports REPO, EPIC_KEY, FEATURE_BRANCH correctly" {
     source "$REPO_ROOT/shared/setup-workspace.sh" planning
     [ "$REPO" = "minordomo" ]
-    [ "$EPIC_KEY" = "minordomo-100" ]
-    [ "$FEATURE_BRANCH" = "feature/minordomo-100" ]
+    # EPIC_KEY is GH-derived: <repo>-<slug>-<issue-number>
+    [ "$EPIC_KEY" = "minordomo-test_feature-1" ]
+    [ "$BEADS_STORY_ID" = "minordomo-100" ]
+    [ "$FEATURE_BRANCH" = "feature/minordomo-test_feature-1" ]
+    [ "$STAGE_NUM" = "1" ]
     # SHARED must point to the infrastructure shared/, not the cloned repo's.
     [[ "$SHARED" == */shared ]] && [[ "$SHARED" != *"/minordomo/shared" ]]
 }
 
 @test "planning mode: creates feature branch on remote when absent" {
     source "$REPO_ROOT/shared/setup-workspace.sh" planning
-    git ls-remote --exit-code "$REMOTE" "feature/minordomo-100"
+    git ls-remote --exit-code "$REMOTE" "feature/minordomo-test_feature-1"
 }
 
 @test "planning mode: creates and checks out task branch" {
     source "$REPO_ROOT/shared/setup-workspace.sh" planning
-    [ "$(git branch --show-current)" = "task/minordomo-100.1" ]
+    [ "$(git branch --show-current)" = "task/minordomo-test_feature-1" ]
 }
 
-@test "planning mode: resumes existing task branch instead of creating a new one" {
-    # Pre-create the task branch on the remote so ls-remote finds it
+@test "planning mode: resumes existing task branch by EPIC_KEY name" {
+    # Pre-create the task branch under the new EPIC_KEY name on the remote.
+    local work="$BATS_TEST_TMPDIR/pre"
+    git clone "$REMOTE" "$work" -q
+    git -C "$work" checkout -b "feature/minordomo-test_feature-1" -q
+    git -C "$work" push origin feature/minordomo-test_feature-1 -q
+    git -C "$work" checkout -b "task/minordomo-test_feature-1" -q
+    git -C "$work" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty -m "prior work" -q
+    git -C "$work" push origin task/minordomo-test_feature-1 -q
+
+    cd "$BATS_TEST_TMPDIR"
+    source "$REPO_ROOT/shared/setup-workspace.sh" planning
+    [ "$(git branch --show-current)" = "task/minordomo-test_feature-1" ]
+}
+
+@test "planning mode: renames old task branch (BEADS_TASK_ID) to new EPIC_KEY form" {
+    # Pre-create the task branch under the old BEADS_TASK_ID name.
     local work="$BATS_TEST_TMPDIR/pre"
     git clone "$REMOTE" "$work" -q
     git -C "$work" checkout -b "feature/minordomo-100" -q
@@ -122,11 +144,15 @@ MOCK
 
     cd "$BATS_TEST_TMPDIR"
     source "$REPO_ROOT/shared/setup-workspace.sh" planning
-    [ "$(git branch --show-current)" = "task/minordomo-100.1" ]
+    # Script renames the old task branch and ends up on the new one.
+    [ "$(git branch --show-current)" = "task/minordomo-test_feature-1" ]
+    # Old branch is gone from remote; new branch exists.
+    git ls-remote --exit-code "$REMOTE" "task/minordomo-test_feature-1"
+    ! git ls-remote "$REMOTE" "task/minordomo-100.1" | grep -q "."
 }
 
 @test "worker mode: checks out the feature branch and stays on it" {
-    # Pre-create feature branch on remote (worker assumes it exists)
+    # Pre-create feature branch on remote using old BEADS_STORY_ID name (fallback path).
     local work="$BATS_TEST_TMPDIR/pre"
     git clone "$REMOTE" "$work" -q
     git -C "$work" checkout -b "feature/minordomo-100" -q
@@ -134,7 +160,9 @@ MOCK
 
     cd "$BATS_TEST_TMPDIR"
     source "$REPO_ROOT/shared/setup-workspace.sh" worker
+    # Falls back to the existing old-name branch since new EPIC_KEY branch doesn't exist.
     [ "$(git branch --show-current)" = "feature/minordomo-100" ]
+    [ "$FEATURE_BRANCH" = "feature/minordomo-100" ]
 }
 
 @test "worker mode: first task triggers merge of base branch into feature branch" {

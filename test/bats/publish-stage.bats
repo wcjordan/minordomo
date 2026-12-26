@@ -18,7 +18,7 @@ setup() {
     cat > "$mocks/bd" <<'MOCK'
 #!/usr/bin/env bash
 case "$1" in
-    show) echo "[{\"id\":\"$2\",\"status\":\"$(cat "$STATUS_FILE")\"}]" ;;
+    show) echo "[{\"id\":\"$2\",\"status\":\"$(cat "$STATUS_FILE")\",\"title\":\"${TASK_TITLE:-}\"}]" ;;
     update|close) echo "bd $*" >> "$CALLS"; [ "$1" != "${BD_FAIL:-}" ] ;;
 esac
 MOCK
@@ -172,4 +172,30 @@ assert log['steps'][0]['pr_url'].endswith('/pull/9')"
     [ "$status" -eq 0 ]
     [ "$(git -C "$REMOTE" log -1 --format=%s "$output")" = "[partial] tried x" ]
     [ "$(remote_count)" -eq 0 ]
+}
+
+@test "uses Epic-Stage trailer when EPIC_KEY and STAGE_NUM are both derivable" {
+    export TASK_TITLE="Stage 1: Add widgets"
+    commit a.txt a "Add a"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 0 ]
+    git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -qx "Epic-Stage: mdm-1/1"
+    ! git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -q "^Beads-Task:"
+}
+
+@test "falls back to Beads-Task trailer when bead title has no Stage N prefix" {
+    # TASK_TITLE is not set → bd show returns no title → STAGE_NUM="" → old trailer
+    commit a.txt a "Add a"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 0 ]
+    git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -qx "Beads-Task: mdm-1.1"
+    ! git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -q "^Epic-Stage:"
+}
+
+@test "push-partial-work: uses EPIC_KEY-STAGE_NUM naming when both are set" {
+    export STAGE_NUM=3
+    echo wip > wip.txt
+    run "$REPO_ROOT/shared/push-partial-work.sh" "tried x"
+    [ "$status" -eq 0 ]
+    [[ "$output" == partial/mdm-1-3-* ]]
 }

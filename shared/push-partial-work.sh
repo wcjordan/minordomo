@@ -19,6 +19,10 @@ if [ "$(git rev-list --count "origin/${FEATURE_BRANCH}..HEAD")" -eq 0 ]; then
     exit 0
 fi
 
-PARTIAL_BRANCH="partial/${BEADS_TASK_ID}-$(git rev-parse --short HEAD)"
+if [[ -n "${EPIC_KEY:-}" && -n "${STAGE_NUM:-}" ]]; then
+    PARTIAL_BRANCH="partial/${EPIC_KEY}-${STAGE_NUM}-$(git rev-parse --short HEAD)"
+else
+    PARTIAL_BRANCH="partial/${BEADS_TASK_ID}-$(git rev-parse --short HEAD)"
+fi
 git push -q origin "HEAD:refs/heads/${PARTIAL_BRANCH}" >&2
 echo "$PARTIAL_BRANCH"
