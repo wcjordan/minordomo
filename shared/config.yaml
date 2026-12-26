@@ -14,7 +14,7 @@ projects:
   - repo: minordomo
   - repo: chalk
   - repo: gcp-setup
-  - repo: forester
+  # - repo: forester  # no cloud planner routine set up; see docs/setup/claude-cloud-planner-setup.md
   - repo: number-quest
 
 # Stage 5: Schedule gating (not yet enforced)
