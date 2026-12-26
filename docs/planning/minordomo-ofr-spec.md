@@ -59,7 +59,8 @@ Add `test/bats/gh-epic-key.bats`, `test/bats/gh-state-label.bats`,
 `test/bats/ensure-gh-labels.bats` with mocked `gh` and `python3` where needed.
 
 ### Acceptance Criteria
-- `shared/gh-epic-key.sh minordomo 436 "Replace beads with GitHub issues"` prints `minordomo-replace_beads-436`
+- `shared/gh-epic-key.sh minordomo 436 "Replace beads with GitHub issues"` prints `minordomo-replace_beads_with_github_issues-436`
+  (the design-decisions example used "replace beads" as a shortened title; the actual rule is a full slug of the full title)
 - `gh-state-label.sh set` calls the correct REST endpoint; `gh-state-label.sh has` exits 0 for a present label
 - `gh-checklist.sh create` appends a well-formed checklist and is idempotent
 - `gh-checklist.sh tick 2` updates body to mark stage 2 `[x]`
