@@ -20,7 +20,6 @@ Writes a JSON object to stdout on both paths.
 import json
 import subprocess
 import sys
-from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -40,28 +39,6 @@ def run(*cmd):
 def run_json(*cmd):
     return json.loads(run(*cmd))
 
-
-@lru_cache(maxsize=None)
-def story_info(task_id):
-    """Return (epic_key, issue_number, repo) for a bead."""
-    epic_key, issue_number, repo = run(SHARED / "get-story-key.sh", task_id).split()
-    return epic_key, issue_number, repo
-
-
-@lru_cache(maxsize=None)
-def needs_input(repo, issue_number):
-    issue = run_json("gh", "issue", "view", issue_number, "--repo", f"wcjordan/{repo}", "--json", "labels")
-    return any(label.get("name") == "needs-input" for label in issue.get("labels", []))
-
-
-def awaiting_input(task):
-    _, issue_number, repo = story_info(task["id"])
-    return needs_input(repo, issue_number)
-
-
-def stage_children(story_id, *flags):
-    children = run_json("bd", "list", "--parent", story_id, *flags, "--json")
-    return [t for t in children if t.get("title", "").startswith("Stage")]
 
 
 def check_issues(config):
@@ -100,16 +77,12 @@ def check_merged_plans(config):
 
 def check_stories(config):
     base_branch = config.get("base_branch", "main")
-    for story in run_json(SHARED / "list-story-beads.sh"):
-        stages = stage_children(story["id"], "--all")
-        if not stages or any(t.get("status") != "closed" for t in stages):
-            continue
-        epic_key, _, repo = story_info(story["id"])
-        state = run_json(SHARED / "epic-pr-state.sh", repo, base_branch, epic_key)["state"]
+    for repo, epic in epics_with_label(config, "state:awaiting-final-review"):
+        state = run_json(SHARED / "epic-pr-state.sh", repo, base_branch, epic["epic_key"])["state"]
         if state in ("none", "in_progress"):
-            yield f"story {story['id']} is complete and its PR needs finalizing"
+            yield f"{repo}#{epic['number']} is complete and its PR needs finalizing"
         elif state == "merged":
-            yield f"story {story['id']} has a merged PR"
+            yield f"{repo}#{epic['number']} has a merged PR"
 
 
 def main():

@@ -7,22 +7,18 @@ setup() {
     SCRIPT="$REPO_ROOT/shared/check-work-needed.py"
     export S="$BATS_TEST_TMPDIR/state"
     mkdir -p "$S" "$BATS_TEST_TMPDIR/mocks"
-    for f in issues open in_progress ready children epic_prs impl_epics; do echo '[]' > "$S/$f"; done
+    for f in issues impl_epics; do echo '[]' > "$S/$f"; done
+    : > "$S/awaiting_final_review"
     echo '{"labels":[]}' > "$S/labels"
     # Output of gh api after its --jq filter: one item per line, or nothing.
     for f in merged planning_issues plan_awaiting_review; do : > "$S/$f"; done
+    echo '[]' > "$S/epic_prs"
 
     cat > "$BATS_TEST_TMPDIR/mocks/bd" <<'MOCK'
 #!/usr/bin/env bash
 case "$*" in
-    "show s1 --json") echo '[{"id":"s1","title":"Story: X","description":"GH Issue: https://github.com/wcjordan/chalk/issues/5"}]' ;;
-    "show "*) echo "[{\"id\":\"$2\",\"title\":\"child\",\"parent\":\"s1\"}]" ;;
-    "ready --json") cat "$S/ready" ;;
-    "list --parent s1 --status=in_progress --json")
-        python3 -c "import json;print(json.dumps([t for t in json.load(open('$S/children')) if t['status']=='in_progress']))" ;;
-    "list --parent s1 --all --json") cat "$S/children" ;;
-    "list --status=in_progress --json") cat "$S/in_progress" ;;
-    "list --json") cat "$S/open" ;;
+    "list --status=in_progress --json") echo '[]' ;;
+    "list --json") echo '[]' ;;
     *) echo "mock bd: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -34,24 +30,28 @@ case "$*" in
     "issue list "*) echo '[]' ;;
     "issue view 5 --repo wcjordan/chalk "*) cat "$S/labels" ;;
     "issue view 7 --repo wcjordan/chalk "*) cat "$S/labels" ;;
-    "pr list "*"--head feature/s1 --state all"*) cat "$S/epic_prs" ;;
+    "pr list "*"--head feature/"*" --state all"*) cat "$S/epic_prs" ;;
     "api "*"/contents/"*) [ -f "$S/spec_exists" ] ;;
     "api --method POST "*"/labels"*) ;;
     "api /repos/wcjordan/"*"/labels?"*) ;;
     "api /repos/wcjordan/chalk/issues?labels=state:planning"*) cat "$S/planning_issues" ;;
     "api /repos/wcjordan/chalk/issues?labels=state:plan-awaiting-review"*) cat "$S/plan_awaiting_review" ;;
+    "api /repos/wcjordan/chalk/issues?labels=state:awaiting-final-review"*) cat "$S/awaiting_final_review" ;;
     "api /repos/wcjordan/"*"/issues?labels="*) ;;
     "api /repos/wcjordan/chalk/issues/7") cat "$S/planning_issues" "$S/plan_awaiting_review" ;;
+    "api /repos/wcjordan/chalk/issues/9") cat "$S/awaiting_final_review" ;;
     "api /repos/wcjordan/chalk/git/matching-refs/"*) ;;
     "api /repos/wcjordan/chalk/pulls?base=feature/chalk-my_epic-7&"*) cat "$S/merged" ;;
     *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
     # gh-list-impl-ready.sh uses shutil.which so these PATH-based mocks are found.
-    # Returns $S/impl_epics for 'state:implementing'; empty for other labels.
+    # Returns $S/impl_epics for 'state:implementing'; $S/awaiting_final_review for that label; empty for others.
     cat > "$BATS_TEST_TMPDIR/mocks/gh-list-epics.sh" <<'MOCK'
 #!/usr/bin/env bash
-[ "$2" = "state:implementing" ] && cat "$S/impl_epics" || echo '[]'
+[ "$2" = "state:implementing" ] && cat "$S/impl_epics" && exit 0
+[ "$2" = "state:awaiting-final-review" ] && cat "$S/awaiting_final_review" && exit 0
+echo '[]'
 MOCK
     cat > "$BATS_TEST_TMPDIR/mocks/gh-claim-stage.sh" <<'MOCK'
 #!/usr/bin/env bash
@@ -72,9 +72,6 @@ issue() { echo "[{\"number\":5,\"title\":\"T\",\"url\":\"u\",\"author\":{\"login
 assert_skip() { run python3 "$SCRIPT"; echo "$output"; [ "$status" -eq 1 ]; [[ "$output" == *'"action": "exit"'* ]]; }
 assert_proceed() { run python3 "$SCRIPT"; echo "$output"; [ "$status" -eq 0 ]; [[ "$output" == *"$1"* ]]; [[ "$output" != *warnings* ]]; }
 
-STORY='[{"id":"s1","title":"Story: X"}]'
-CLOSED='[{"id":"s1.1","title":"Stage 1: A","status":"closed"}]'
-
 @test "nothing anywhere: skip" { assert_skip; }
 
 @test "step 3: new issue: proceed" { issue wcjordan ''; assert_proceed "new issue chalk#5"; }
@@ -91,33 +88,34 @@ CLOSED='[{"id":"s1.1","title":"Stage 1: A","status":"closed"}]'
     assert_skip
 }
 
-@test "step 9: stages done, draft PR: proceed" {
-    echo "$STORY" > "$S/open"; echo "$CLOSED" > "$S/children"
+# Helper: write one awaiting-final-review issue to the fixture in raw GH API JSON format.
+# resolve-epic-key.sh called by gh-list-epics.sh will derive epic_key "chalk-my_story-9" from title "My story".
+awaiting_epic() {
+    echo "{\"number\":9,\"title\":\"My story\",\"user\":{\"login\":\"${1:-wcjordan}\"},\"labels\":[{\"name\":\"state:awaiting-final-review\"}]}" \
+        > "$S/awaiting_final_review"
+}
+
+@test "step 9: awaiting-final-review epic, draft PR: proceed" {
+    awaiting_epic
     echo '[{"number":9,"url":"u","state":"OPEN","isDraft":true}]' > "$S/epic_prs"
     assert_proceed "needs finalizing"
 }
-@test "step 9: stages done, no PR: proceed" {
-    echo "$STORY" > "$S/open"; echo "$CLOSED" > "$S/children"
+@test "step 9: awaiting-final-review epic, no PR: proceed" {
+    awaiting_epic
     assert_proceed "needs finalizing"
 }
-@test "step 9: PR marked ready by hand but planning docs remain: proceed" {
-    echo "$STORY" > "$S/open"; echo "$CLOSED" > "$S/children"; touch "$S/spec_exists"
+@test "step 9: awaiting-final-review epic, PR marked ready by hand but planning docs remain: proceed" {
+    awaiting_epic; touch "$S/spec_exists"
     echo '[{"number":9,"url":"u","state":"OPEN","isDraft":false}]' > "$S/epic_prs"
     assert_proceed "needs finalizing"
 }
-@test "step 9: finalized PR awaiting review: skip" {
-    echo "$STORY" > "$S/open"; echo "$CLOSED" > "$S/children"
+@test "step 9: awaiting-final-review epic, finalized PR awaiting review: skip" {
+    awaiting_epic
     echo '[{"number":9,"url":"u","state":"OPEN","isDraft":false}]' > "$S/epic_prs"
     assert_skip
 }
-@test "step 9: draft PR while stages are still running: skip" {
-    echo "$STORY" > "$S/open"
-    echo '[{"id":"s1.1","title":"Stage 1: A","status":"closed"},{"id":"s1.2","title":"Stage 2: B","status":"in_progress"}]' > "$S/children"
-    echo '[{"number":9,"url":"u","state":"OPEN","isDraft":true}]' > "$S/epic_prs"
-    assert_skip
-}
-@test "step 10: epic PR merged: proceed" {
-    echo "$STORY" > "$S/open"; echo "$CLOSED" > "$S/children"
+@test "step 10: awaiting-final-review epic, PR merged: proceed" {
+    awaiting_epic
     echo '[{"number":9,"url":"u","state":"MERGED","isDraft":false}]' > "$S/epic_prs"
     assert_proceed "has a merged PR"
 }
