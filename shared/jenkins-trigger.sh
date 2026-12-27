@@ -17,7 +17,12 @@ stage_num="${3:-}"
 
 url="https://jenkins.${ROOT_DOMAIN}/job/${job_name}/job/${BASE_BRANCH}/buildWithParameters?EPIC_KEY=${epic_key}"
 if [[ -n "${stage_num}" ]]; then
-    url="${url}&START_STAGE_NUM=${stage_num}"
+    # The single-stage job names its stage parameter differently from the multi-stage one.
+    stage_param="START_STAGE_NUM"
+    if [[ "${job_name}" == "minordomo-step" ]]; then
+        stage_param="STAGE_NUM"
+    fi
+    url="${url}&${stage_param}=${stage_num}"
 fi
 
 http_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
