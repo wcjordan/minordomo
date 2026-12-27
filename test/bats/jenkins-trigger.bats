@@ -79,6 +79,20 @@ EOF
     grep -q "START_STAGE_NUM=3" "$TMP_DIR/curl_args"
 }
 
+@test "jenkins-trigger: sends the stage as STAGE_NUM to minordomo-step" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+echo "201"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-step" "minordomo-replace_beads-436" "3"
+    [ "$status" -eq 0 ]
+    grep -q "&STAGE_NUM=3" "$TMP_DIR/curl_args"
+}
+
 @test "jenkins-trigger: does not append START_STAGE_NUM when third argument is absent" {
     cat > "$TMP_DIR/curl" << 'EOF'
 #!/usr/bin/env bash

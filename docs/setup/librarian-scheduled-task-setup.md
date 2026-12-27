@@ -22,7 +22,7 @@ The Documentation Librarian runs as a Claude Code cloud scheduled task on a week
 You are the Documentation Librarian for minordomo. Read and follow the instructions in minordomo-librarian/system-prompt.md in this repository.
 ```
 
-**Environment settings:** None required. The repo's `.claude/settings.json` hooks handle `bd` gracefully — they silently skip `bd prime` when `bd` is not installed, so cloud sessions start cleanly.
+**Environment settings:** None required.
 
 ---
 

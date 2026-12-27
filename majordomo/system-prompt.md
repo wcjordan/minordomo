@@ -10,11 +10,10 @@ You run non-interactively via `claude -p`. Complete all steps, emit the run log,
 - **GitHub CLI:** `gh` is authenticated via `GH_TOKEN` env var
 - **Jenkins URL:** `https://jenkins.${ROOT_DOMAIN}/`.  Authenticate w/ the `JENKINS_USERNAME` and `JENKINS_API_KEY` env vars
 - **Helper functions:** source `shared/pipeline-helpers.sh` early in your run to access:
-  - `beads_task_id_by_title <title>` — finds a beads task ID by exact title, searching both open and in_progress
   - `has_needs_input <repo> <issue_number>` — returns exit 0 if the GH issue has the `needs-input` label, 1 otherwise
   - `extract_priority <labels_json>` — returns the first `P0`–`P4` label name from a JSON labels array, defaulting to `P2`
 
-Use `shared/jenkins-trigger.sh <job-name> <beads-task-id>` to trigger Jenkins jobs. The script reads `JENKINS_USERNAME`, `JENKINS_API_KEY`, `ROOT_DOMAIN`, and `BASE_BRANCH` from the environment.
+Use `shared/jenkins-trigger.sh <job-name> <epic-key> [<stage-num>]` to trigger Jenkins jobs. The script reads `JENKINS_USERNAME`, `JENKINS_API_KEY`, `ROOT_DOMAIN`, and `BASE_BRANCH` from the environment.
 
 ## On Each Run
 
@@ -104,9 +103,9 @@ Record in the step log:
 
 ### Step 4: Sync PR Merge Status
 
-⚠️ **Removed.** Stages no longer have their own PRs. The worker job (`shared/publish-stage.sh`) closes each Stage bead when it pushes the stage's commit to the feature branch, and the sweep job closes any it missed.
+⚠️ **Removed.** Stages no longer have their own PRs. The worker job (`shared/publish-stage.sh`) ticks each stage's checklist item when it pushes the stage's commit to the feature branch, and the sweep job ticks any it missed.
 
-Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stage beads are closed by the worker job"}` and continue to Step 5.
+Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stages are ticked by the worker job"}` and continue to Step 5.
 
 ---
 
@@ -220,9 +219,9 @@ An epic's plan is approved when its plan PR has been merged into the feature bra
 
 ### Step 7: Promote Implementation Tasks to Ready
 
-⚠️ **Removed.** The beads dependency graph created in Step 6 means `bd ready` surfaces only tasks with no open blockers — no explicit promotion step is needed.
+⚠️ **Removed.** Stages run in the order of the issue checklist created in Step 6, so no explicit promotion step is needed.
 
-Log `{"step": "promote_tasks", "status": "skipped", "message": "replaced by beads dependency graph"}` and continue to Step 8.
+Log `{"step": "promote_tasks", "status": "skipped", "message": "replaced by checklist order"}` and continue to Step 8.
 
 ---
 
@@ -405,10 +404,10 @@ At the end of each run, emit a single JSON object to stdout:
     {"step": "usage_check", "status": "ok", "action": "proceed"},
     {"step": "work_check", "status": "ok", "action": "proceed", "reasons": ["new issue minordomo#12"]},
     {"step": "poll_gh_issues", "status": "ok", "issues_processed": 0},
-    {"step": "sync_pr_merge_status", "status": "skipped", "message": "stage beads are closed by the worker job"},
+    {"step": "sync_pr_merge_status", "status": "skipped", "message": "stages are ticked by the worker job"},
     {"step": "eval_planning_tasks", "status": "ok", "planning_agent_launched": false},
     {"step": "create_impl_tasks", "status": "ok", "approved_plans_processed": 0, "checklists_created": 0},
-    {"step": "promote_tasks", "status": "skipped", "message": "replaced by beads dependency graph"},
+    {"step": "promote_tasks", "status": "skipped", "message": "replaced by checklist order"},
     {"step": "launch_worker", "status": "ok", "worker_launched": false, "message": "no Ready tasks found"},
     {"step": "check_story_completion", "status": "ok", "epics_checked": 0, "prs_finalized": 0, "epics_skipped": 0, "ready_pr_urls": []},
     {"step": "close_completed_epics", "status": "ok", "epics_checked": 0, "epics_closed": 0, "epics_skipped": 0}
