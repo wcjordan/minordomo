@@ -57,25 +57,25 @@ source shared/pipeline-helpers.sh
 ```
 
 Available functions:
-- **`beads_task_id_by_title <title>`** — finds a beads task ID by exact title, searching both open and in_progress
 - **`has_needs_input <repo> <issue_number>`** — returns exit 0 if the GH issue carries the `needs-input` label, exit 1 otherwise
 - **`extract_priority <labels_json>`** — extracts the first P0–P4 label from a GH labels JSON array, defaulting to `P2`
+- **`beads_task_id_by_title <title>`** — legacy migration helper; finds a beads task ID by exact title (still present during beads→GH transition)
 
-`shared/apply-needs-input.sh` encapsulates the three-step needs-input protocol (apply label, post comment, reset beads task). Usage:
-
-```bash
-shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id>" "<comment_body>"
-```
-
-Exits non-zero and logs to stderr identifying the failed step if any step fails.
-
-`shared/planner-error-exit.sh` encapsulates the two-step error exit for the planning agent (post GH comment + reset beads task to open). Usage:
+`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, optionally reset beads task). Usage:
 
 ```bash
-shared/planner-error-exit.sh "<beads_task_id>" "<repo>" "<gh_issue_number>" "<comment_body>"
+shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id_or_empty>" "<comment_body>"
 ```
 
-GH comment is best-effort (failure is logged and execution continues); beads reset is required (failure causes non-zero exit).
+Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if any step fails.
+
+`shared/planner-error-exit.sh` encapsulates the two-step error exit for the planning agent (post GH comment + optionally reset beads task to open). Usage:
+
+```bash
+shared/planner-error-exit.sh "<beads_task_id_or_empty>" "<repo>" "<gh_issue_number>" "<comment_body>"
+```
+
+Pass "" for `beads_task_id` when the epic is GH-tracked. GH comment is best-effort (failure is logged and execution continues); beads reset (when given) is required (failure causes non-zero exit).
 
 ---
 
@@ -126,6 +126,7 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 - Spec docs land on feature branches only via merged PRs from planning agent task branches.
 - **Keep `shared/check-work-needed.py` in sync with Majordomo's steps.** It runs before Majordomo and skips launching Claude when no step has anything to do. A new or changed step that isn't reflected there may never run.
 - **Put deterministic commands in shared scripts, not inline in `system-prompt.md`.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps system prompts readable and commands testable.
+- **New GH calls must use `gh api` REST endpoints**, not `gh issue`, `gh pr`, or GraphQL — those are blocked in Claude cloud sessions. Existing scripts that already use `gh issue`/`gh pr` are not being migrated until a dedicated epic; only net-new GH operations use `gh api`.
 - **Workers never close their own stage or push.** Workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` checks for `bd close` when `AGENT_ROLE` is `worker` or `planning`, and for `git push` when it is `worker`.
 
 ---
