@@ -103,7 +103,9 @@ GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
 gh repo clone "wcjordan/${REPO}" "${REPO}"
 cd "${REPO}"
 
-# Derive PARENT_ID and STAGE_NUM from the stage bead (beads path only).
+# Derive PARENT_ID and STAGE_NUM.
+# GH path: STAGE_NUM comes from START_STAGE_NUM job parameter (BEADS_TASK_ID absent).
+# Beads path: STAGE_NUM and PARENT_ID parsed from bead title/metadata.
 PARENT_ID=""
 if [[ -n "${BEADS_TASK_ID:-}" ]]; then
     _BEAD_JSON=$(bd show "${BEADS_TASK_ID}" --json)
@@ -115,6 +117,8 @@ title = t[0].get('title', '')
 m = re.search(r'Stage (\d+):', title)
 print(m.group(1) if m else '')
 " 2>/dev/null) || STAGE_NUM=""
+else
+    STAGE_NUM="${START_STAGE_NUM:-}"
 fi
 
 # FEATURE_BRANCH: prefer the new EPIC_KEY-based name, but fall back to the old BEADS_STORY_ID
@@ -146,20 +150,24 @@ if [[ "$MODE" == "planning" ]]; then
 else
     git checkout "${FEATURE_BRANCH}"
 
-    # Detect if this is the first implementation task of the Epic.
-    # Check whether any sibling stage beads are already closed — if none, this is the first task
-    # and we merge the base branch to pick up the latest changes before starting.
-    CLOSED_SIBLINGS=0
-    if [ -n "$PARENT_ID" ]; then
-        CLOSED_SIBLINGS=$(bd list --parent "$PARENT_ID" --status=closed --json 2>/dev/null \
-            | python3 -c "
+    # Detect if this is the first implementation stage of the Epic.
+    # GH path: first stage when START_STAGE_NUM == 1.
+    # Beads path: first stage when no sibling stage beads are already closed.
+    if [[ -n "${BEADS_TASK_ID:-}" ]]; then
+        CLOSED_SIBLINGS=0
+        if [ -n "$PARENT_ID" ]; then
+            CLOSED_SIBLINGS=$(bd list --parent "$PARENT_ID" --status=closed --json 2>/dev/null \
+                | python3 -c "
 import json, sys
 tasks = json.load(sys.stdin)
 stage_tasks = [t for t in tasks if t.get('title', '').startswith('Stage')]
 print(len(stage_tasks))
 " 2>/dev/null || echo "0")
+        fi
+        IS_FIRST_TASK=$([[ "${CLOSED_SIBLINGS}" -eq 0 ]] && echo "yes" || echo "no")
+    else
+        IS_FIRST_TASK=$([[ "${START_STAGE_NUM:-0}" == "1" ]] && echo "yes" || echo "no")
     fi
-    IS_FIRST_TASK=$([[ "${CLOSED_SIBLINGS}" -eq 0 ]] && echo "yes" || echo "no")
 
     if [[ "$IS_FIRST_TASK" == "yes" ]]; then
         git fetch origin "${BASE_BRANCH}"

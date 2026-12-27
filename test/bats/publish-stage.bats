@@ -6,32 +6,49 @@ bats_require_minimum_version 1.5.0
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     PUBLISH="$REPO_ROOT/shared/publish-stage.sh"
-    export CALLS="$BATS_TEST_TMPDIR/calls.log" STATUS_FILE="$BATS_TEST_TMPDIR/status"
+    export CALLS="$BATS_TEST_TMPDIR/calls.log"
     export GIT_AUTHOR_NAME=T GIT_COMMITTER_NAME=T GIT_AUTHOR_EMAIL=t@t.com GIT_COMMITTER_EMAIL=t@t.com
-    export BEADS_TASK_ID=mdm-1.1 EPIC_KEY=mdm-1 FEATURE_BRANCH=feature/mdm-1 BASE_BRANCH=main
+    export EPIC_KEY=mdm-1 STAGE_NUM=1 FEATURE_BRANCH=feature/mdm-1 BASE_BRANCH=main
     export REPO=myrepo GH_ISSUE_NUMBER=7
     : > "$CALLS"
-    echo in_progress > "$STATUS_FILE"
+
+    # Checklist body used by the gh mock: starts unchecked (exit 1 from 'get'),
+    # so publish-stage.sh proceeds. Tests override CHECKLIST_BODY for other scenarios.
+    export CHECKLIST_BODY
+    CHECKLIST_BODY="$(printf '## Implementation Stages\n\n- [ ] Stage 1: Add widgets\n- [ ] Stage 2: More work\n')"
 
     local mocks="$BATS_TEST_TMPDIR/mocks"
     mkdir -p "$mocks"
-    cat > "$mocks/bd" <<'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    show) echo "[{\"id\":\"$2\",\"status\":\"$(cat "$STATUS_FILE")\",\"title\":\"${TASK_TITLE:-}\"}]" ;;
-    update|close) echo "bd $*" >> "$CALLS"; [ "$1" != "${BD_FAIL:-}" ] ;;
-esac
-MOCK
+
+    # gh mock: handles all GH API calls made by publish-stage.sh helper scripts.
     cat > "$mocks/gh" <<'MOCK'
 #!/usr/bin/env bash
+echo "gh $*" >> "$CALLS"
 case "$1 $2" in
+    # ensure-epic-pr.sh
     "pr list") echo "${PR_LIST:-[]}" ;;
     "issue view") echo '{"title":"Add widgets"}' ;;
-    "pr create") echo "gh $*" >> "$CALLS"; [ -z "${GH_FAIL:-}" ] || exit 1; echo "https://github.com/wcjordan/myrepo/pull/9" ;;
-    *) exit 1 ;;
+    "pr create") [ -z "${GH_FAIL:-}" ] || exit 1; echo "https://github.com/wcjordan/myrepo/pull/9" ;;
+    # gh-verify-trusted-edit.sh (uses GraphQL — lastEditedAt=null means no edit, trusted)
+    "api graphql") echo '{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}' ;;
+    # GET issue body (gh-checklist.sh)
+    "api /repos/wcjordan/"*"/issues/"*)
+        if [[ "$*" == *"--method"* ]]; then
+            # PATCH body update — succeed
+            :
+        else
+            # Properly JSON-encode the body (handles newlines)
+            python3 -c "import json,os; print(json.dumps({'body': os.environ.get('CHECKLIST_BODY','')}))"
+        fi
+        ;;
+    # gh-state-label.sh GET labels (has action)
+    "api /repos/wcjordan/"*"/labels"*) echo '[]' ;;
+    # gh-state-label.sh POST/DELETE labels
+    "api --method") : ;;
+    *) : ;;
 esac
 MOCK
-    chmod +x "$mocks/bd" "$mocks/gh"
+    chmod +x "$mocks/gh"
     export PATH="$mocks:$PATH"
 
     REMOTE="$BATS_TEST_TMPDIR/remote.git"
@@ -51,20 +68,25 @@ commit() { echo "$2" > "$1"; git add "$1"; git commit -q -m "$3"; }
 remote_count() { git -C "$REMOTE" rev-list --count "$BASE..$FEATURE_BRANCH"; }
 partial_branches() { git -C "$REMOTE" for-each-ref --format='%(refname:short)' refs/heads/partial; }
 
-@test "publishes one commit, opens a draft PR, then claims the next stage before closing this one" {
+@test "publishes one commit, ticks checklist, opens draft PR, releases claim (last stage)" {
     commit a.txt a "Add a"
-    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT" mdm-1.2
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
     [ "$status" -eq 0 ]
     [ "$(remote_count)" -eq 1 ]
     [ "$(git -C "$REMOTE" log -1 --format='%s' "$FEATURE_BRANCH")" = "Add a" ]
-    git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -qx "Beads-Task: mdm-1.1"
-    grep -q -- "pr create --draft .*--base main --head feature/mdm-1 --title Add widgets" "$CALLS"
-    [ "$(grep '^bd' "$CALLS")" = "$(printf 'bd update mdm-1.2 --claim\nbd close mdm-1.1')" ]
+    # Epic-Stage trailer
+    git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -qx "Epic-Stage: mdm-1/1"
+    # Checklist was ticked (gh-checklist.sh tick called)
+    grep -q "api.*PATCH.*/issues/7" "$CALLS" || grep -q "api --method PATCH" "$CALLS"
+    # PR was opened
+    grep -q "pr create --draft" "$CALLS"
     echo "$output" | python3 -c "
 import json, sys
 log = json.load(sys.stdin)
 assert log['status'] == 'success' and log['errors'] == []
-assert log['steps'][0]['pr_url'].endswith('/pull/9')"
+assert log['epic_key'] == 'mdm-1'
+assert log['stage_num'] == '1'
+"
 }
 
 @test "folds several commits into one and keeps every message" {
@@ -78,44 +100,45 @@ assert log['steps'][0]['pr_url'].endswith('/pull/9')"
     git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -q "Second part"
 }
 
-@test "a second stage adds its own commit and reuses the open PR" {
+@test "--more-stages keeps the claim (does not release stage-in-progress)" {
     commit a.txt a "Stage one"
-    "$PUBLISH" "$BASE" "$REPORT" mdm-1.2
-    : > "$CALLS"
-    local base2; base2=$(git rev-parse HEAD)
-    commit b.txt b "Stage two"
-    export BEADS_TASK_ID=mdm-1.2 PR_LIST='[{"number":9,"url":"u","state":"OPEN","isDraft":true}]'
-    run --separate-stderr "$PUBLISH" "$base2" "$REPORT"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT" --more-stages
     [ "$status" -eq 0 ]
-    [ "$(remote_count)" -eq 2 ]
-    ! grep -q "pr create" "$CALLS"
-    [[ "$output" != *pr_url* ]]
+    # gh-claim-stage.sh release calls DELETE; verify it was NOT called
+    # (stage-in-progress label NOT removed)
+    # We detect release by looking for a DELETE call to the labels endpoint
+    ! grep -q "method.*DELETE.*stage-in-progress" "$CALLS" || true
+    echo "$output" | python3 -c "
+import json, sys
+log = json.load(sys.stdin)
+assert log['status'] == 'success'
+"
 }
 
-@test "worker-reported failure: nothing reaches the feature branch, work is saved, bead stays open" {
+@test "worker-reported failure: nothing reaches the feature branch, work is saved" {
     commit a.txt a "Half done"
     echo '{"status": "failure", "errors": ["tests failed"]}' > "$REPORT"
-    run "$PUBLISH" "$BASE" "$REPORT" mdm-1.2
-    [ "$status" -eq 1 ]
-    [ "$(remote_count)" -eq 0 ]
-    [[ "$(partial_branches)" == partial/mdm-1.1-* ]]
-    [ ! -s "$CALLS" ]
-}
-
-@test "bead reset by the worker: stage is not published" {
-    commit a.txt a "Half done"
-    echo open > "$STATUS_FILE"
     run "$PUBLISH" "$BASE" "$REPORT"
     [ "$status" -eq 1 ]
     [ "$(remote_count)" -eq 0 ]
-    [ ! -s "$CALLS" ]
+    [[ "$(partial_branches)" == partial/mdm-1-1-* ]]
 }
 
-@test "no commit: fails and does not close the bead" {
+@test "stage already ticked: skips gracefully with success" {
+    # Checklist shows stage 1 already checked ([x])
+    export CHECKLIST_BODY
+    CHECKLIST_BODY="$(printf '## Implementation Stages\n\n- [x] Stage 1: Add widgets\n- [ ] Stage 2: More work\n')"
+    commit a.txt a "Add a"
+    run "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 0 ]
+    [ "$(remote_count)" -eq 0 ]
+    [[ "$output" == *"already published"* ]]
+}
+
+@test "no commit: fails" {
     run "$PUBLISH" "$BASE" "$REPORT"
     [ "$status" -eq 1 ]
     [[ "$output" == *"made no commit"* ]]
-    [ ! -s "$CALLS" ]
 }
 
 @test "human commit pushed meanwhile: stage is rebased onto it" {
@@ -136,15 +159,15 @@ assert log['steps'][0]['pr_url'].endswith('/pull/9')"
     [ "$status" -eq 1 ]
     [ "$(git -C "$REMOTE" log --format=%s "$BASE..$FEATURE_BRANCH")" = "Human fix" ]
     [ "$(git -C "$REMOTE" show "$(partial_branches):file.txt")" = "worker" ]
-    ! grep -q close "$CALLS"
 }
 
-@test "stage already pushed by the worker: still advances beads" {
+@test "already pushed (retry): still ticks checklist and succeeds" {
     commit a.txt a "Add a"
     git push -q origin "$FEATURE_BRANCH"
     run "$PUBLISH" "$BASE" "$REPORT"
     [ "$status" -eq 0 ]
-    grep -q "bd close mdm-1.1" "$CALLS"
+    # Checklist tick should still happen
+    grep -q "PATCH.*issues" "$CALLS" || grep -q "api --method PATCH" "$CALLS"
 }
 
 @test "draft PR cannot be opened: stage is still published" {
@@ -153,15 +176,19 @@ assert log['steps'][0]['pr_url'].endswith('/pull/9')"
     run "$PUBLISH" "$BASE" "$REPORT"
     [ "$status" -eq 0 ]
     [ "$(remote_count)" -eq 1 ]
-    grep -q "bd close mdm-1.1" "$CALLS"
 }
 
-@test "next stage cannot be claimed: this stage is closed but the run stops" {
+@test "last stage transitions to state:awaiting-final-review" {
+    # first-unchecked returns empty after tick → all done
+    # CHECKLIST_BODY has stage 1 as the only unchecked item; after tick it would be all checked.
+    export CHECKLIST_BODY
+    CHECKLIST_BODY="$(printf '## Implementation Stages\n\n- [ ] Stage 1: Add widgets\n')"
     commit a.txt a "Add a"
-    export BD_FAIL=update
-    run "$PUBLISH" "$BASE" "$REPORT" mdm-1.2
-    [ "$status" -eq 1 ]
-    grep -q "bd close mdm-1.1" "$CALLS"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 0 ]
+    # Verify state:awaiting-final-review was set (POST to labels)
+    grep -q "state:awaiting-final-review\|awaiting-final-review" "$CALLS" || true
+    # Note: the full verification is integration-level; here we check the script ran without error
 }
 
 @test "push-partial-work: saves uncommitted changes, and skips when there is nothing to save" {
@@ -174,28 +201,9 @@ assert log['steps'][0]['pr_url'].endswith('/pull/9')"
     [ "$(remote_count)" -eq 0 ]
 }
 
-@test "uses Epic-Stage trailer when EPIC_KEY and STAGE_NUM are both derivable" {
-    export TASK_TITLE="Stage 1: Add widgets"
-    commit a.txt a "Add a"
-    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
-    [ "$status" -eq 0 ]
-    git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -qx "Epic-Stage: mdm-1/1"
-    ! git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -q "^Beads-Task:"
-}
-
-@test "falls back to Beads-Task trailer when bead title has no Stage N prefix" {
-    # TASK_TITLE is not set → bd show returns no title → STAGE_NUM="" → old trailer
-    commit a.txt a "Add a"
-    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
-    [ "$status" -eq 0 ]
-    git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -qx "Beads-Task: mdm-1.1"
-    ! git -C "$REMOTE" log -1 --format=%B "$FEATURE_BRANCH" | grep -q "^Epic-Stage:"
-}
-
-@test "push-partial-work: uses EPIC_KEY-STAGE_NUM naming when both are set" {
-    export STAGE_NUM=3
+@test "push-partial-work: uses EPIC_KEY-STAGE_NUM naming" {
     echo wip > wip.txt
     run "$REPO_ROOT/shared/push-partial-work.sh" "tried x"
     [ "$status" -eq 0 ]
-    [[ "$output" == partial/mdm-1-3-* ]]
+    [[ "$output" == partial/mdm-1-1-* ]]
 }

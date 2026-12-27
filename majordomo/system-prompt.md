@@ -136,9 +136,9 @@ reads GitHub issues.
 
 3. **Priority guard — check for higher-priority implementation work:**
    ```bash
-   shared/list-impl-tasks-ready.sh
+   shared/gh-list-impl-ready.sh
    ```
-   a. Compute `best_impl_priority`: the minimum `.priority` value across all returned tasks. If no tasks returned, `best_impl_priority = 4`.
+   a. Compute `best_impl_priority`: the minimum `.priority` value across all returned epics. If none returned, `best_impl_priority = 4`.
    b. `planning_priority` is the selected candidate's `priority`.
    c. If `best_impl_priority < planning_priority`:
       - Log: `{"decision": "skip_planning_agent", "reason": "higher_priority_impl_work_available", "planning_priority": <value>, "best_impl_priority": <value>}`
@@ -235,55 +235,31 @@ Log `{"step": "promote_tasks", "status": "skipped", "message": "replaced by bead
 
 1. **Skip check:** If `planning_agent_launched` is `true` from Step 5: log `{"step": "launch_worker", "status": "skipped", "message": "planning agent launched this run"}` and continue to Step 9.
 
-2. **Query ready implementation tasks from beads:**
+2. **Query ready implementation epics:**
    ```bash
-   shared/list-impl-tasks-ready.sh
+   shared/gh-list-impl-ready.sh
    ```
+   This returns a JSON array of `{epic_key, issue_number, repo, priority, start_stage_num, has_done_stages}`,
+   already filtered: excludes `needs_input` epics, claimed (stage already in progress), and all-done epics.
 
-3. **No ready tasks:** If the list is empty, log `{"step": "launch_worker", "status": "ok", "worker_launched": false, "message": "no ready tasks found"}` and continue to Step 9.
+3. **No ready epics:** If the list is empty, log `{"step": "launch_worker", "status": "ok", "worker_launched": false, "message": "no ready epics found"}` and continue to Step 9.
 
-4. **Build candidate list:** For each ready task:
-   a. Derive `EPIC_KEY`, `GH_ISSUE_NUMBER`, and `repo` using the Step 4 helper:
-      ```bash
-      { read -r EPIC_KEY; read -r GH_ISSUE_NUMBER; read -r REPO; } < <(shared/get-story-key.sh "<beads_task_id>")
-      ```
-   b. **Needs-input check:**
-      ```bash
-      if has_needs_input <repo> <issue-number>; then
-      ```
-      If `needs-input`: log a per-task skip (reason: `"needs_input"`) and exclude this task.
-   c. **In-progress sibling check:** Find the Story bead (parent of the Stage task), then check for any in_progress Stage siblings:
-      ```bash
-      bd list --parent "<story_bead_id>" --status=in_progress --json | python3 -c "
-      import json, sys
-      tasks = json.load(sys.stdin)
-      stage_tasks = [t for t in tasks if t.get('title', '').startswith('Stage')]
-      print('yes' if stage_tasks else 'no')
-      "
-      ```
-      If any Stage sibling is in_progress: exclude this task.
-   d. Record candidate: beads `id`, `priority`, `has_done_siblings` (check `bd list --parent "<story_bead_id>" --status=closed` for closed Stage siblings).
+4. **Rank candidates:** `gh-list-impl-ready.sh` already sorts by: `has_done_stages` descending, then `priority` ascending (0=P0 best), then `issue_number` ascending. Select the first entry as the target epic.
 
-5. **No eligible candidates after exclusions:** Log `{"step": "launch_worker", "status": "ok", "worker_launched": false, "message": "no ready tasks found"}` and continue to Step 9.
-
-6. **Rank candidates:**
-   - Sort by: `has_done_siblings` descending (`true` first), then `priority` ascending (0=P0 best).
-   - Select the top-ranked candidate as the target task.
-
-7. **Claim the beads task:**
+5. **Claim the stage:**
    ```bash
-   shared/beads-write.sh update "<beads_impl_id>" --claim
+   shared/gh-claim-stage.sh claim "<repo>" "<issue_number>"
    ```
    On error: record in `errors` and continue to Step 9 without triggering the Jenkins job.
 
-8. **Trigger worker Jenkins job:**
+6. **Trigger worker Jenkins job:**
    ```bash
-   shared/jenkins-trigger.sh minordomo-steps "<beads_impl_id>"
+   shared/jenkins-trigger.sh minordomo-steps "<epic_key>" "<start_stage_num>"
    ```
 
-9. **Log result:**
+7. **Log result:**
     ```json
-    {"step": "launch_worker", "status": "ok", "worker_launched": true, "beads_task_id": "<beads_impl_id>"}
+    {"step": "launch_worker", "status": "ok", "worker_launched": true, "epic_key": "<epic_key>", "start_stage_num": <start_stage_num>, "repo": "<repo>"}
     ```
 
 ---

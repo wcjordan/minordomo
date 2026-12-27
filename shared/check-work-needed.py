@@ -78,9 +78,8 @@ def epics_with_label(config, label):
 
 
 def check_planning_work(config):
-    # Stage 7 of the GitHub issues migration switches this guard from beads to GH issues.
-    impl_tasks = run_json(SHARED / "list-impl-tasks-ready.sh")
-    best_impl_priority = min((t.get("priority", 4) for t in impl_tasks), default=4)
+    impl_epics = run_json(SHARED / "gh-list-impl-ready.sh")
+    best_impl_priority = min((e.get("priority", 4) for e in impl_epics), default=4)
     for repo, epic in epics_with_label(config, "state:planning"):
         if not epic["needs_input"] and best_impl_priority >= epic["priority"]:
             yield f"{repo}#{epic['number']} is ready for planning"
@@ -88,10 +87,9 @@ def check_planning_work(config):
 
 def check_ready_tasks(_config):
     """Step 8: implementation tasks ready to launch."""
-    impl_tasks = run_json(SHARED / "list-impl-tasks-ready.sh")
-    for task in impl_tasks:
-        if not awaiting_input(task) and not stage_children(task["parent"], "--status=in_progress"):
-            yield f"stage {task['id']} can be launched"
+    impl_epics = run_json(SHARED / "gh-list-impl-ready.sh")
+    for epic in impl_epics:
+        yield f"{epic['repo']}#{epic['issue_number']} (stage {epic['start_stage_num']}) can be launched"
 
 
 def check_merged_plans(config):

@@ -7,7 +7,7 @@ setup() {
     SCRIPT="$REPO_ROOT/shared/check-work-needed.py"
     export S="$BATS_TEST_TMPDIR/state"
     mkdir -p "$S" "$BATS_TEST_TMPDIR/mocks"
-    for f in issues open in_progress ready children epic_prs; do echo '[]' > "$S/$f"; done
+    for f in issues open in_progress ready children epic_prs impl_epics; do echo '[]' > "$S/$f"; done
     echo '{"labels":[]}' > "$S/labels"
     # Output of gh api after its --jq filter: one item per line, or nothing.
     for f in merged planning_issues plan_awaiting_review; do : > "$S/$f"; done
@@ -47,6 +47,23 @@ case "$*" in
     *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
+    # gh-list-impl-ready.sh uses shutil.which so these PATH-based mocks are found.
+    # Returns $S/impl_epics for 'state:implementing'; empty for other labels.
+    cat > "$BATS_TEST_TMPDIR/mocks/gh-list-epics.sh" <<'MOCK'
+#!/usr/bin/env bash
+[ "$2" = "state:implementing" ] && cat "$S/impl_epics" || echo '[]'
+MOCK
+    cat > "$BATS_TEST_TMPDIR/mocks/gh-claim-stage.sh" <<'MOCK'
+#!/usr/bin/env bash
+# is-claimed: not claimed by default
+[ "$1" = "is-claimed" ] && exit 1 || exit 0
+MOCK
+    cat > "$BATS_TEST_TMPDIR/mocks/gh-checklist.sh" <<'MOCK'
+#!/usr/bin/env bash
+# first-unchecked: return stage 1 by default (meaning one unchecked stage exists)
+[ "$1" = "first-unchecked" ] && echo "1" || exit 0
+MOCK
+
     chmod +x "$BATS_TEST_TMPDIR"/mocks/*
     export PATH="$BATS_TEST_TMPDIR/mocks:$PATH"
 }
@@ -66,12 +83,11 @@ CLOSED='[{"id":"s1.1","title":"Stage 1: A","status":"closed"}]'
 @test "step 3: issue from an unknown author: skip" { issue stranger ''; assert_skip; }
 
 @test "step 8: ready stage: proceed" {
-    echo '[{"id":"s1.1","title":"Stage 1: A","priority":2,"parent":"s1"}]' > "$S/ready"
-    assert_proceed "stage s1.1 can be launched"
+    echo '[{"number":10,"title":"Add feature","epic_key":"chalk-add_feature-10","priority":2,"needs_input":false}]' > "$S/impl_epics"
+    assert_proceed "chalk#10 (stage 1) can be launched"
 }
 @test "step 8: ready stage awaiting input: skip" {
-    echo '[{"id":"s1.1","title":"Stage 1: A","priority":2,"parent":"s1"}]' > "$S/ready"
-    echo '{"labels":[{"name":"needs-input"}]}' > "$S/labels"
+    echo '[{"number":10,"title":"Add feature","epic_key":"chalk-add_feature-10","priority":2,"needs_input":true}]' > "$S/impl_epics"
     assert_skip
 }
 
@@ -127,11 +143,11 @@ epic() { echo "{\"number\":7,\"title\":\"My epic\",\"user\":{\"login\":\"${3:-wc
     epic planning_issues state:planning stranger
     assert_skip
 }
-@test "step 5: issue deferred by the priority guard, and that stage is already running: skip" {
+@test "step 5: higher-priority impl work is launchable, planning deferred: proceed for impl" {
+    # Planning (P2) is deferred because P0 impl is ready. The run still proceeds to launch impl.
     epic planning_issues state:planning
-    echo '[{"id":"s1.2","title":"Stage 2: B","priority":0,"parent":"s1"}]' > "$S/ready"
-    echo '[{"id":"s1.1","title":"Stage 1: A","status":"in_progress"}]' > "$S/children"
-    assert_skip
+    echo '[{"number":10,"title":"High pri","epic_key":"chalk-high_pri-10","priority":0,"needs_input":false}]' > "$S/impl_epics"
+    assert_proceed "chalk#10 (stage 1) can be launched"
 }
 @test "step 6: plan PR merged: proceed" {
     epic plan_awaiting_review state:plan-awaiting-review
