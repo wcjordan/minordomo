@@ -1,158 +1,57 @@
 #!/usr/bin/env bats
 # Tests for shared/gh-verify-trusted-edit.sh
 
-REPO_ROOT=""
-MOCKS=""
+load fake-gh
 
-setup() {
-    REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-    MOCKS="$BATS_TEST_TMPDIR/mocks"
-    mkdir -p "$MOCKS"
-    export PATH="$MOCKS:$PATH"
+BLOCKED="state:blocked-untrusted-edit"
 
-    GH_CALLS="$BATS_TEST_TMPDIR/gh-calls.txt"
-    export GH_CALLS
+# issue_state <editor or empty> <edited_at or empty> [timeline JSON] [labels JSON]
+issue_state() {
+    setup_fake_gh "$(jq -n --arg e "$1" --arg t "$2" --argjson tl "${3:-[]}" --argjson l "${4:-[]}" \
+        '{chalk:{issues:{"42":{title:"T",labels:$l,timeline:$tl,
+          editor:(if $e=="" then null else $e end),edited_at:(if $t=="" then null else $t end)}}}}')"
+}
+verify() { run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" chalk 42; }
+unlabeled() { echo "[{\"event\":\"unlabeled\",\"created_at\":\"$1\",\"label\":{\"name\":\"$BLOCKED\"},\"actor\":{\"login\":\"$2\"}}]"; }
 
-    # Default: return empty timeline (no body edits)
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-echo '[]'
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
+@test "never edited: ok" { issue_state "" ""; verify; [ "$status" -eq 0 ]; }
+@test "edited by an allowed user: ok" { issue_state wcjordan 2026-01-02T00:00:00Z; verify; [ "$status" -eq 0 ]; }
+@test "edited by the pipeline's app account: ok" { issue_state "jenkins-flipperkid[bot]" 2026-01-02T00:00:00Z; verify; [ "$status" -eq 0 ]; }
+
+@test "edited by someone else: blocks, labels and comments" {
+    issue_state intruder 2026-01-02T00:00:00Z; verify
+    [ "$status" -eq 1 ]
+    [ "$(gh_state '.chalk.issues["42"].labels[0]')" = "$BLOCKED" ]
+    [[ "$(gh_state '.chalk.issues["42"].comments[0]')" == *intruder* ]]
+}
+@test "deleted editor account: blocks" { issue_state "" 2026-01-02T00:00:00Z; verify; [ "$status" -eq 1 ]; }
+@test "already blocked: does not comment again" {
+    issue_state intruder 2026-01-02T00:00:00Z '[]' "[\"$BLOCKED\"]"; verify
+    [ "$status" -eq 1 ]
+    [ "$(gh_state '.chalk.issues["42"].comments')" = null ]
 }
 
-teardown() {
-    rm -rf "$MOCKS"
-}
-
-# ---------------------------------------------------------------------------
-# Happy path: no body edits
-# ---------------------------------------------------------------------------
-
-@test "exits 0 when timeline has no body_edited events" {
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
+@test "allowed user removed the label after the edit: ok" {
+    issue_state intruder 2026-01-02T00:00:00Z "$(unlabeled 2026-01-03T00:00:00Z wcjordan)"; verify
     [ "$status" -eq 0 ]
 }
-
-# ---------------------------------------------------------------------------
-# Happy path: last edit by allowed user
-# ---------------------------------------------------------------------------
-
-@test "exits 0 when last body_edited event is by an allowed user" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-# GET timeline: return one body_edited event by wcjordan (allowed user)
-echo '[{"event":"body_edited","actor":{"login":"wcjordan"}}]'
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
-    [ "$status" -eq 0 ]
+@test "label was removed before a newer edit: blocks" {
+    issue_state intruder 2026-01-04T00:00:00Z "$(unlabeled 2026-01-03T00:00:00Z wcjordan)"; verify
+    [ "$status" -eq 1 ]
 }
-
-@test "exits 0 when last edit is by jenkins-flipperkid (also allowed)" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-echo '[{"event":"body_edited","actor":{"login":"jenkins-flipperkid"}}]'
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
-    [ "$status" -eq 0 ]
-}
-
-# ---------------------------------------------------------------------------
-# Blocked: last edit by non-allowed user
-# ---------------------------------------------------------------------------
-
-@test "exits 1 when last body_edited event is by a non-allowed user" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-if [[ "$*" == *"timeline"* ]]; then
-    echo '[{"event":"body_edited","actor":{"login":"badactor"}}]'
-elif [[ "$*" == *"--method POST"* ]] && [[ "$*" == *"labels"* ]]; then
-    # label set
-    echo '[]'
-elif [[ "$*" == *"--method POST"* ]] && [[ "$*" == *"comments"* ]]; then
-    # comment post
-    echo '{}'
-fi
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
+@test "label removed by someone not allowed: blocks" {
+    issue_state intruder 2026-01-02T00:00:00Z "$(unlabeled 2026-01-03T00:00:00Z intruder)"; verify
     [ "$status" -eq 1 ]
 }
 
-@test "applies state:blocked-untrusted-edit label on non-allowed edit" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-if [[ "$*" == *"timeline"* ]]; then
-    echo '[{"event":"body_edited","actor":{"login":"badactor"}}]'
-else
-    echo '{}'
-fi
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
-    [ "$status" -eq 1 ]
-    # Should have called gh-state-label.sh set (which calls gh api POST labels)
-    grep -qF "state:blocked-untrusted-edit" "$GH_CALLS"
+@test "GitHub unreachable: exits 2 without blocking the issue" {
+    issue_state intruder 2026-01-02T00:00:00Z
+    GH_FAIL=graphql verify
+    [ "$status" -eq 2 ]
+    [ "$(gh_state '.chalk.issues["42"].labels | length')" -eq 0 ]
 }
-
-@test "posts comment explaining the block on non-allowed edit" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-if [[ "$*" == *"timeline"* ]]; then
-    echo '[{"event":"body_edited","actor":{"login":"intruder"}}]'
-else
-    echo '{}'
-fi
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
-    [ "$status" -eq 1 ]
-    # Should have called the comments endpoint
-    grep -qF "comments" "$GH_CALLS"
-}
-
-@test "uses most recent body_edited event when multiple exist" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_CALLS"
-if [[ "$*" == *"timeline"* ]]; then
-    # First edit by allowed user, second by non-allowed user
-    echo '[{"event":"body_edited","actor":{"login":"wcjordan"}},{"event":"body_edited","actor":{"login":"badactor"}}]'
-else
-    echo '{}'
-fi
-exit 0
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo 42
-    [ "$status" -eq 1 ]
-}
-
-# ---------------------------------------------------------------------------
-# Error handling
-# ---------------------------------------------------------------------------
-
 @test "missing arguments: exits non-zero" {
-    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" myrepo
+    issue_state "" ""
+    run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" chalk
     [ "$status" -ne 0 ]
 }

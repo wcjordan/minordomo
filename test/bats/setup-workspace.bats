@@ -48,6 +48,8 @@ case "$1 $2" in
   "api /repos/wcjordan/minordomo/issues/1")
     echo '{"title":"Test feature","number":1}'
     ;;
+  "api /repos/wcjordan/minordomo/issues?labels=epic-key:minordomo-ofr&state=all") echo 436 ;;
+  "api /repos/wcjordan/minordomo/issues?labels=epic-key:"*) ;;
   *) echo "mock gh: unhandled: $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -217,4 +219,26 @@ MOCK
     cd "$BATS_TEST_TMPDIR"
     source "$REPO_ROOT/shared/setup-workspace.sh" worker
     # Test passes if the script exits cleanly (exit 0 with "Already up to date.")
+}
+
+@test "GH path: reads the issue number from the epic key" {
+    unset BEADS_TASK_ID; export EPIC_KEY="minordomo-test_feature-1"
+    source "$REPO_ROOT/shared/setup-workspace.sh" planning
+    [ "$REPO" = "minordomo" ]
+    [ "$GH_ISSUE_NUMBER" = "1" ]
+    [ "$(git branch --show-current)" = "task/minordomo-test_feature-1" ]
+}
+
+@test "GH path: looks up the issue of an epic migrated from beads" {
+    unset BEADS_TASK_ID; export EPIC_KEY="minordomo-ofr"
+    source "$REPO_ROOT/shared/setup-workspace.sh" planning
+    [ "$GH_ISSUE_NUMBER" = "436" ]
+    [ "$FEATURE_BRANCH" = "feature/minordomo-ofr" ]
+}
+
+@test "GH path: fails for a key that matches no issue" {
+    unset BEADS_TASK_ID; export EPIC_KEY="minordomo-zzz"
+    run bash -c "source '$REPO_ROOT/shared/setup-workspace.sh' planning"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"epic-key:minordomo-zzz"* ]]
 }

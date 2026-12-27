@@ -4,6 +4,7 @@
 # 2. Post a comment to that issue
 # 3. Reset the beads task status back to open
 # Usage: apply-needs-input.sh <repo> <issue_number> <beads_task_id> <comment_body>
+# Pass "" for beads_task_id if the epic is tracked in GitHub; the beads reset is skipped.
 
 set -euo pipefail
 
@@ -25,8 +26,10 @@ gh issue edit "${issue_number}" --repo "wcjordan/${repo}" --add-label needs-inpu
 gh issue comment "${issue_number}" --repo "wcjordan/${repo}" --body "${comment_body}" \
     || { echo "Failed to post comment to issue ${issue_number}" >&2; exit 1; }
 
-"${SCRIPT_DIR}/beads-write.sh" update "${beads_task_id}" --status open \
-    || { echo "Failed to reset beads task ${beads_task_id} to open" >&2; exit 1; }
+if [ -n "${beads_task_id}" ]; then
+    "${SCRIPT_DIR}/beads-write.sh" update "${beads_task_id}" --status open \
+        || { echo "Failed to reset beads task ${beads_task_id} to open" >&2; exit 1; }
+fi
 
 discord_send_script="${DISCORD_SEND_SCRIPT:-${SCRIPT_DIR}/discord-send.js}"
 node "${discord_send_script}" "Human input requested: https://github.com/wcjordan/${repo}/issues/${issue_number}" || true

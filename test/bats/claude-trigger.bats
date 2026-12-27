@@ -36,7 +36,7 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -eq 0 ]
     [[ "$output" == *"https://claude.ai/code/sessions/abc123"* ]]
 }
@@ -56,8 +56,9 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -eq 0 ]
+    grep -qF '{"text": "EPIC_KEY=minordomo-abc REPO=minordomo FEATURE_BRANCH=feature/minordomo-abc GH_ISSUE_NUMBER=42"}' "$TMP_DIR/curl_args"
     grep -q "Bearer test-token" "$TMP_DIR/curl_args"
     grep -q "anthropic-beta" "$TMP_DIR/curl_args"
     grep -q "anthropic-version: 2023-06-01" "$TMP_DIR/curl_args"
@@ -81,7 +82,7 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "gcp-setup" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "gcp-setup" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -eq 0 ]
     grep -q "gcp-token" "$TMP_DIR/curl_args"
 }
@@ -104,7 +105,7 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
     [[ "$output" == *"401"* ]]
 }
@@ -123,7 +124,7 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
 }
 
@@ -138,7 +139,7 @@ exit 1
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
 }
 
@@ -148,14 +149,14 @@ EOF
 
 @test "claude-trigger: exits non-zero with descriptive error when FIRE_URL is not set" {
     unset CLAUDE_ROUTINE_FIRE_URL_MINORDOMO
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
     [[ "$output" == *"CLAUDE_ROUTINE_FIRE_URL_MINORDOMO"* ]]
 }
 
 @test "claude-trigger: exits non-zero with descriptive error when TOKEN is not set" {
     unset CLAUDE_ROUTINE_TOKEN_MINORDOMO
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
     [[ "$output" == *"CLAUDE_ROUTINE_TOKEN_MINORDOMO"* ]]
 }
@@ -178,6 +179,6 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc.1" "minordomo-abc" "feature/minordomo-abc" "42"
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
 }

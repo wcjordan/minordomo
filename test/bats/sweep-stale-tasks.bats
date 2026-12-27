@@ -556,7 +556,15 @@ subcmd="\$1"
 arg2="\$2"
 case "\$subcmd-\$arg2" in
     pr-list)
-        echo '[]'
+        # The epic's draft PR is open for as long as stages run; it must not stop the sweep.
+        [[ "\$*" == *"--head feature/"* ]] && echo '[{"number":1}]' || echo '[]'
+        exit 0
+        ;;
+    api-graphql)
+        echo '{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}'
+        exit 0
+        ;;
+    api-*matching-refs*)
         exit 0
         ;;
     issue-comment)
@@ -590,13 +598,13 @@ case "\$subcmd-\$arg2" in
         exit 0
         ;;
     api-/repos/wcjordan/minordomo/issues/99/timeline*)
-        # gh-verify-trusted-edit.sh: no body_edited events → passes trust check
+        # unused by the trust check when the body was never edited
         echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"${labeled_ts}"}]'
         exit 0
         ;;
     api-/repos/wcjordan/minordomo/issues/99)
         # gh-checklist.sh _fetch_body: return body with one unchecked stage
-        echo '{"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Test stage"}'
+        echo '{"title":"Test epic","labels":[],"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Test stage"}'
         exit 0
         ;;
     api-/repos/wcjordan/minordomo/issues/*)

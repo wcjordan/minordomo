@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Idempotently create all pipeline labels on a target repo.
 # Usage: ensure-gh-labels.sh <repo>
-# Skips any label that already exists (422 already_exists). Exits non-zero on unexpected errors.
+# Lists the repo's labels and creates only the missing ones. Exits non-zero if either call fails.
 
 set -euo pipefail
 
@@ -17,24 +17,11 @@ LABELS=(
     "state:blocked-untrusted-edit"
 )
 
+EXISTING=$(gh api "/repos/wcjordan/${REPO}/labels?per_page=100" --paginate --jq '.[].name')
+
 for label in "${LABELS[@]}"; do
-    if ! RESPONSE=$(gh api --method POST "/repos/wcjordan/${REPO}/labels" \
-            -f "name=${label}" -f "color=ededed" 2>&1); then
-        if echo "$RESPONSE" | python3 -c "
-import json, sys
-try:
-    data = json.loads(sys.stdin.read())
-    errors = data.get('errors', [])
-    if any(e.get('code') == 'already_exists' for e in errors):
-        sys.exit(0)
-except Exception:
-    pass
-sys.exit(1)
-"; then
-            echo "Label '${label}' already exists, skipping" >&2
-        else
-            echo "ERROR: Failed to create label '${label}': ${RESPONSE}" >&2
-            exit 1
-        fi
-    fi
+    grep -qxF "$label" <<< "$EXISTING" && continue
+    gh api --method POST "/repos/wcjordan/${REPO}/labels" \
+        -f "name=${label}" -f "color=ededed" > /dev/null \
+        || { echo "ERROR: Failed to create label '${label}' on ${REPO}" >&2; exit 1; }
 done

@@ -2,7 +2,8 @@
 # Manage the Implementation Stages checklist in a GH issue body.
 # Usage: gh-checklist.sh <action> <repo> <issue-number> [args]
 # Actions:
-#   create <spec-file>  — append checklist from ## Stage N: headings; idempotent (skips if --- separator exists)
+#   create <spec-file>  — append checklist from ## Stage N: headings; idempotent (skips if the
+#                         "## Implementation Stages" heading exists)
 #   tick <N>            — mark stage N (1-based) as [x] via PATCH
 #   get <N>             — exits 0 if stage N is checked, 1 if unchecked, 2 if N out of range
 #   count               — print total number of checklist items
@@ -40,12 +41,23 @@ sys.stdout.write(json.dumps({'body': body}))
     rm -f "$tmp_json"
 }
 
+# Only lines below the last "## Implementation Stages" heading are checklist items, so a similar
+# line in the original issue text is never mistaken for one.
+# Prelude for the snippets below: defines lines, and items as (index into lines, is checked).
+PARSE_PY="
+import sys
+lines = sys.stdin.read().splitlines(keepends=True)
+start = max((i for i, l in enumerate(lines) if l.strip() == '## Implementation Stages'), default=len(lines))
+items = [(i, l.startswith('- [x]')) for i, l in enumerate(lines)
+         if i > start and l.startswith(('- [ ] Stage ', '- [x] Stage '))]
+"
+
 case "$ACTION" in
     create)
         SPEC_FILE="${4:?Usage: gh-checklist.sh create <repo> <issue-number> <spec-file>}"
         BODY=$(_fetch_body)
-        # Idempotent: do nothing if the --- separator already exists
-        if echo "$BODY" | grep -qE '^---$'; then
+        # Idempotent. A bare --- is not enough: issue bodies often have one, e.g. above a footer.
+        if grep -qxF '## Implementation Stages' <<< "${BODY//$'\r'/}"; then
             exit 0
         fi
         # Parse ## Stage N: headings from spec file
@@ -60,56 +72,45 @@ case "$ACTION" in
         N="${4:?Usage: gh-checklist.sh tick <repo> <issue-number> <N>}"
         "${SCRIPT_DIR}/gh-verify-trusted-edit.sh" "$REPO" "$ISSUE_NUMBER"
         BODY=$(_fetch_body)
-        printf '%s\n' "$BODY" | python3 -c "
-import sys
+        # Via a file, so that a failure here stops the script before the body is overwritten.
+        UPDATED=$(mktemp)
+        trap 'rm -f "$UPDATED"' EXIT
+        printf '%s\n' "$BODY" | python3 -c "${PARSE_PY}
 n = int(sys.argv[1])
-lines = sys.stdin.read().splitlines(keepends=True)
-count = 0
-for i, line in enumerate(lines):
-    if line.startswith('- [ ] Stage ') or line.startswith('- [x] Stage '):
-        count += 1
-        if count == n:
-            lines[i] = line.replace('- [ ] Stage ', '- [x] Stage ', 1)
-            break
+if not 1 <= n <= len(items):
+    sys.exit(f'ERROR: no stage {n} in the checklist')
+i = items[n - 1][0]
+lines[i] = lines[i].replace('- [ ]', '- [x]', 1)
 sys.stdout.write(''.join(lines))
-" "$N" | _patch_body
+" "$N" > "$UPDATED"
+        _patch_body < "$UPDATED"
         ;;
     get)
         N="${4:?Usage: gh-checklist.sh get <repo> <issue-number> <N>}"
         "${SCRIPT_DIR}/gh-verify-trusted-edit.sh" "$REPO" "$ISSUE_NUMBER"
         BODY=$(_fetch_body)
-        printf '%s\n' "$BODY" | python3 -c "
-import sys
+        printf '%s\n' "$BODY" | python3 -c "${PARSE_PY}
 n = int(sys.argv[1])
-lines = sys.stdin.read().splitlines()
-items = [l for l in lines if l.startswith('- [ ] Stage ') or l.startswith('- [x] Stage ')]
-if n < 1 or n > len(items):
+if not 1 <= n <= len(items):
     sys.exit(2)
-sys.exit(0 if items[n-1].startswith('- [x]') else 1)
+sys.exit(0 if items[n - 1][1] else 1)
 " "$N"
         ;;
     count)
         "${SCRIPT_DIR}/gh-verify-trusted-edit.sh" "$REPO" "$ISSUE_NUMBER"
         BODY=$(_fetch_body)
-        printf '%s\n' "$BODY" | python3 -c "
-import sys
-lines = sys.stdin.read().splitlines()
-items = [l for l in lines if l.startswith('- [ ] Stage ') or l.startswith('- [x] Stage ')]
+        printf '%s\n' "$BODY" | python3 -c "${PARSE_PY}
 print(len(items))
 "
         ;;
     first-unchecked)
         "${SCRIPT_DIR}/gh-verify-trusted-edit.sh" "$REPO" "$ISSUE_NUMBER"
         BODY=$(_fetch_body)
-        printf '%s\n' "$BODY" | python3 -c "
-import sys
-lines = sys.stdin.read().splitlines()
-items = [l for l in lines if l.startswith('- [ ] Stage ') or l.startswith('- [x] Stage ')]
-for i, item in enumerate(items, 1):
-    if item.startswith('- [ ]'):
-        print(i)
-        sys.exit(0)
-# all done, print nothing
+        printf '%s\n' "$BODY" | python3 -c "${PARSE_PY}
+# Prints nothing if all are done. An epic with no checklist is an error, not a finished epic.
+if not items:
+    sys.exit('ERROR: no Implementation Stages checklist found')
+print(next((n for n, (_, done) in enumerate(items, 1) if not done), ''))
 "
         ;;
     *)

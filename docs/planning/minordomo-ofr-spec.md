@@ -10,6 +10,33 @@ the epic's overall state. All reads and writes go through shared scripts that us
 
 Design decisions are recorded in `docs/research/minordomo-ofr/design-decisions.md`.
 
+**Scope change (2026-12-27):** this epic ends at Stage 8. Removing beads (originally Stages 9 and 10) moved
+to https://github.com/wcjordan/minordomo/issues/446, to be done once this version has run on `main` and
+migrated the epics already in beads. Because all stages merge together, the result of Stage 8 is the first
+version that runs in production.
+
+**Revisions to Stages 1-6 (2026-12-27):** made after review and after planning moved to Claude cloud
+sessions (`planning_mode: claude`). Where the stage descriptions below differ, this section wins:
+
+- **Beads epics are migrated as a whole**, by `shared/migrate-beads-epics.py`, which `majordomo/Jenkinsfile`
+  runs before `check-work-needed.py`. It sets the labels and checklist from the epic's beads and closes them.
+  This replaces `gh-migrate-epic.sh` and all dual-read and dual-write logic in Majordomo's steps, which now
+  read GitHub issues only. An epic with a Stage in progress stays in beads until that worker job finishes.
+- **Epic keys are resolved, not re-derived.** `shared/resolve-epic-key.sh <repo> <number>` returns the
+  `epic-key:` label (migrated epics keep their Story bead ID), else the key in an existing feature branch
+  name, else a new key from the title. Never call `gh-epic-key.sh` directly.
+- **`shared/gh-list-epics.sh <repo> <label>`** is the only way to list epics by label. It filters authors and
+  returns `{number, title, epic_key, priority, needs_input}`. Use it in prompts and `check-work-needed.py`.
+- **`shared/plan-pr-state.sh`** finds the plan PR by its base branch, whatever its `task/` branch is called.
+- **`shared/requeue-planning.sh`** returns an issue to `state:planning` when its planning session asked
+  questions or crashed. Cloud sessions cannot run the scripts in `shared/`, so they never set state labels.
+- **The trust check uses GraphQL** (`lastEditedAt`, `editor`), because REST has no body-edit event. It
+  therefore only works from Jenkins. Removing `state:blocked-untrusted-edit` accepts the edit.
+- **The checklist** is recognised by its `## Implementation Stages` heading, not by a `---` line.
+- **The sweep** no longer skips epics with an open feature PR: the draft PR is open from the first stage on.
+- **The cloud planner prompt** takes only `EPIC_KEY`, `REPO`, `FEATURE_BRANCH` and `GH_ISSUE_NUMBER`. The
+  routines fetch it from `main`, so it changes together with `claude-trigger.sh`.
+
 ---
 
 ## Stage 1: GH API foundation — labels, checklist, trust verification, epic key
@@ -299,216 +326,116 @@ Plan beads. Use `gh api "repos/.../issues?labels=state:plan-awaiting-review"`.
 
 ---
 
-## Stage 7: Worker launch via GH issues (Majordomo Step 8)
+## Stage 7: Worker launch and publishing via GH issues (Majordomo Step 8)
 
 ### Description
 
-Update Majordomo Step 8 to find implementation work from GH issues (primary) and beads ready
-tasks (fallback). The Jenkins worker job parameters change from `BEADS_TASK_ID` to `EPIC_KEY` +
-`START_STAGE_NUM`. Lazy migration handles beads-tracked stages at claim time.
+Run implementation from the GH issue's checklist instead of beads: Majordomo Step 8, the worker jobs, the
+worker prompt and `publish-stage.sh`. These change together because a worker launched for a GH epic has no
+bead for the prompt or `publish-stage.sh` to read. There is no beads fallback: `migrate-beads-epics.py` has
+already moved every epic that is not running.
 
 **`shared/gh-list-impl-ready.sh`**
-Lists GH issues ready for implementation: `state:implementing` label, no `stage-in-progress`
-label, `first-unchecked` stage exists. Uses `gh api`. Returns JSON with `epic_key`, `issue_number`,
-`repo`, `priority`, `start_stage_num` per issue.
+Lists epics ready for implementation across all repos in `config.yaml`. Uses `gh-list-epics.sh <repo>
+state:implementing`, then leaves out epics with `needs_input`, epics whose issue has `stage-in-progress`, and
+epics with no unchecked stage. Returns a JSON array with `epic_key`, `issue_number`, `repo`, `priority`,
+`start_stage_num` and `has_done_stages` (`start_stage_num > 1`), sorted by `has_done_stages` descending, then
+`priority`, then issue number. An epic whose checklist cannot be read is reported on stderr and left out.
 
-**`majordomo/system-prompt.md` Step 8 changes:**
-1. Run `gh-list-impl-ready.sh` for each project repo to get GH-based candidates.
-2. Also run `list-impl-tasks-ready.sh` for beads-based candidates (dual-read).
-   For beads candidates, call `gh-migrate-epic.sh` to get their `EPIC_KEY` and issue number.
-   If the GH issue already has `state:implementing` (already migrated), use GH as source of truth.
-3. Dedup by issue number. Prefer GH entry.
-4. Needs-input check (unchanged): skip issues carrying `needs-input`.
-5. In-progress sibling check (GH path): skip if `stage-in-progress` label is present.
-6. Claim: `gh-claim-stage.sh claim <repo> <number>`.
-7. Trigger: `jenkins-trigger.sh minordomo-steps <EPIC_KEY> <START_STAGE_NUM>`.
-8. For beads-backed candidates still in dual-mode: also `beads-write.sh update <bead-id> --claim`.
+**`majordomo/system-prompt.md`:**
+- Step 8: take the first entry of `gh-list-impl-ready.sh`, claim it with `gh-claim-stage.sh claim`, then run
+  `jenkins-trigger.sh minordomo-steps <epic_key> <start_stage_num>`. If the trigger fails, release the claim.
+- Step 5's priority guard: use `gh-list-impl-ready.sh` instead of `list-impl-tasks-ready.sh`.
+- Remove the `get-story-key.sh` helper from Step 4 if Steps 9 and 10 no longer need it (see Stage 8).
 
-**`minordomo-steps/Jenkinsfile` changes:**
-- Add parameters `EPIC_KEY` and `START_STAGE_NUM` alongside existing `BEADS_TASK_ID` (kept as
-  fallback; if `EPIC_KEY` is provided it takes precedence).
-- When `EPIC_KEY` is set: use `gh-checklist.sh count` and `first-unchecked` to find the stage
-  range; loop from `START_STAGE_NUM` to end, running claude for each stage.
+**`minordomo-steps/Jenkinsfile`:**
+- Replace the `BEADS_TASK_ID` parameter with `EPIC_KEY` and `START_STAGE_NUM`.
+- Loop from `START_STAGE_NUM` to `gh-checklist.sh count`, exporting `STAGE_NUM` for each stage.
+- The claim is held for the whole job, not per stage, so Majordomo cannot launch a second worker between
+  stages. `publish-stage.sh` is told whether another stage follows, and releases the claim only after the last.
+- Replace the uses of beads IDs in report file names and remove the Beads Status stage.
 
-**`shared/jenkins-trigger.sh` changes:**
-- Accept an optional third argument `<stage_num>` and pass it as `START_STAGE_NUM` parameter.
+**`shared/agent-pipeline.Jenkinsfile`** (the manual `minordomo-step` job and the Jenkins planner):
+- Take `EPIC_KEY` and, for the worker, `STAGE_NUM`. Remove `BEADS_TASK_ID`, the `bd` calls and the Beads
+  Status stage. The worker path claims the stage before it starts and stops if it is already claimed.
 
-**`shared/check-work-needed.py` `check_ready_tasks`:**
-- Add `check_gh_impl_ready` check using `gh-list-impl-ready.sh`.
+**`shared/setup-workspace.sh`:** in worker mode, export `STAGE_NUM` from the job parameter, and merge the base
+branch only when `STAGE_NUM` is 1. Today the GH path always merges it, because it finds no closed siblings.
+
+**`minordomo-step/system-prompt.md`:** read the stage from `$STAGE_NUM` and the spec doc instead of
+`bd show $BEADS_TASK_ID`. Replace the beads rules with "never edit the checklist or state labels", and
+`beads_task_id` in the run log with `epic_key` and `stage_num`.
+
+**`shared/publish-stage.sh`:**
+- Remove the bead status check, and the bead claim and close. Instead verify that the stage is unchecked.
+- After pushing, run `gh-checklist.sh tick <repo> <issue_number> <STAGE_NUM>`. The push comes first: a stage
+  is only ticked once its commit is on the feature branch.
+- When no unchecked stage is left: set `state:awaiting-final-review`, then remove `state:implementing`.
+- Release the claim if no further stage follows in this job.
+- On failure keep the claim, so the stage is not relaunched every 30 minutes; the sweep releases it after 12 hours.
+
+**`shared/worker-error-exit.sh`, `shared/apply-needs-input.sh` and `shared/claude-stop-hook.js`:** take the repo
+and issue number instead of a beads ID, and release the claim. Both scripts set `needs-input`, which stops a
+relaunch until a human responds.
+
+**`shared/push-partial-work.sh`:** remove the `BEADS_TASK_ID` fallback.
+
+**`shared/check-work-needed.py`:** `check_ready_tasks` and the priority guard in `check_planning_work` use
+`gh-list-impl-ready.sh`.
 
 **Tests:**
 - Add `test/bats/gh-list-impl-ready.bats`.
-- Extend `test/bats/jenkins-trigger.bats` for the new `START_STAGE_NUM` parameter.
+- Extend `publish-stage.bats`, `jenkins-trigger.bats`, `setup-workspace.bats`, `check-work-needed.bats` and the
+  tests of the exit scripts. GH mocks must use the REST field names (`user.login`, not `author.login`).
 - `make test` passes.
 
 ### Acceptance Criteria
-- Majordomo Step 8 launches the worker for a `state:implementing` GH issue with an unchecked stage
-- `stage-in-progress` is applied before launching; a second concurrent Majordomo run would not double-launch
-- A legacy beads-ready stage is migrated and launched via `EPIC_KEY` + `START_STAGE_NUM`
+- Majordomo Step 8 launches the worker for a `state:implementing` issue with an unchecked stage
+- `stage-in-progress` is applied before launching and stays until the job's last stage is published
+- Planning is deferred when a higher-priority epic is ready for implementation
+- A stage is ticked only after its commit is pushed; after the last one the issue is in `state:awaiting-final-review`
+- A failed or crashed stage is retried without repeating finished stages
+- The worker and its jobs run with no `bd` command
 - `make test` passes
 
 ---
 
-## Stage 8: publish-stage.sh → checklist tick + Steps 9/10 label transitions
+## Stage 8: Finalizing and closing epics via GH issues (Majordomo Steps 9 and 10)
 
 ### Description
 
-Update `publish-stage.sh` to tick the GH issue checklist after pushing the stage commit. Update
-Majordomo Steps 9 and 10 to use GH labels instead of beads for epic state.
+Move the last Majordomo steps from beads to GH issues.
 
-**`publish-stage.sh` changes:**
-1. After pushing the stage commit to the feature branch, call:
-   `gh-checklist.sh tick ${STAGE_NUM} <repo> <gh_issue_number>` to mark the stage done.
-2. After ticking, check if all stages are done (`gh-checklist.sh first-unchecked` returns empty):
-   - If all done: `gh-state-label.sh set state:awaiting-final-review` + remove `state:implementing`.
-3. Release the claim: `gh-claim-stage.sh release <repo> <gh_issue_number>`.
-4. Keep the existing beads close (`beads-write.sh close`) for tasks with a `BEADS_TASK_ID`.
+**`majordomo/system-prompt.md` Step 9:**
+- List epics with `gh-list-epics.sh <repo> state:awaiting-final-review` instead of `list-story-beads.sh`, and
+  use `epic-pr-state.sh` as today to decide whether the PR needs finalizing.
+- Take the stage summaries from the checklist in the issue body.
+- Leave `state:awaiting-final-review` in place until the PR merges, so Step 10 can find the epic.
 
-**`shared/epic-pr-state.sh` changes:**
-- Now also accepts GH issue-based epics: when called with an EPIC_KEY that maps to a GH issue,
-  derive the feature branch as `feature/<epic_key>` and use the same PR-state logic. No change
-  needed if the script is already using the EPIC_KEY to look up PRs.
+**`majordomo/system-prompt.md` Step 10:**
+- For the same epics, when `epic-pr-state.sh` reports `merged`: remove the state label and close the issue with
+  `gh api --method PATCH`. Usually GitHub has already closed it through the PR's "Resolves:" line, and the epic
+  is no longer listed; that needs no further action.
 
-**`majordomo/system-prompt.md` Step 9 changes:**
-- In addition to `list-story-beads.sh`, find GH issues with `state:awaiting-final-review` label.
-- For each, run `finalize-epic-pr.sh` to mark the PR ready for review.
-- Transition GH label: `state:awaiting-final-review` → no state label (epic complete, PR is ready).
+**`majordomo/system-prompt.md` elsewhere:** remove the remaining `bd`, `beads-write.sh` and `get-story-key.sh`
+usage, including the Step 4 helper.
 
-**`majordomo/system-prompt.md` Step 10 changes:**
-- In addition to `list-story-beads.sh`, find GH issues whose feature PR has been merged.
-- For GH-tracked epics: remove any residual state labels; close the GH issue via `gh api PATCH
-  /repos/.../issues/{number}` with `state: "closed"`.
+**`shared/check-work-needed.py`:** `check_stories` uses `gh-list-epics.sh <repo> state:awaiting-final-review` and
+`epic-pr-state.sh`. Remove the helpers that are then unused.
 
-**`shared/check-work-needed.py`:**
-- Update `check_stories` to also check GH issues with `state:awaiting-final-review` or merged PRs.
+**`majordomo/Jenkinsfile`:** remove the `check-bead-titles.py` call. Keep `bd bootstrap`, `bd dolt pull` and
+`migrate-beads-epics.py`, which #446 removes.
+
+**Docs:** update `CLAUDE.md`, `docs/GETTING_AROUND.md` and `docs/WORKFLOWS.md` to describe GitHub issue tracking
+as the current model, and beads as read only for migration.
 
 **Tests:**
-- Extend `test/bats/publish-stage.bats` to verify checklist tick, state transition, and claim release.
 - Extend `test/bats/check-work-needed.bats` for the updated `check_stories`.
 - `make test` passes.
 
 ### Acceptance Criteria
-- After `publish-stage.sh` completes, the stage is ticked in the GH issue checklist and `stage-in-progress` is removed
-- When the last stage is ticked, `state:awaiting-final-review` is applied
 - Majordomo Step 9 finalizes the PR for a `state:awaiting-final-review` issue
-- Majordomo Step 10 closes the GH issue after the feature PR merges
-- An issue can go from `state:planning` to closed GH issue with no `bd` command run
+- Majordomo Step 10 closes the GH issue after the feature PR merges, if GitHub has not already
+- A new issue can go from filed to merged with no `bd` command run for it. The only `bd` use left in a
+  Majordomo run is migrating epics that are still in beads
 - `make test` passes
-
----
-
-## Stage 9: Remove beads from all shared scripts, Majordomo, and check-work-needed
-
-### Description
-
-Stop reading from beads. Remove all `bd` calls from shared scripts and Majordomo. Remove
-beads-specific scripts that have GH equivalents. The pipeline fully runs on GH issues.
-Stage 10 (this epic's final stage) will remove beads from Jenkinsfiles, Dockerfile, and
-the `.beads/` directory.
-
-**Scripts to delete** (and their bats test files):
-- `shared/beads-write.sh` → `test/bats/` (no equivalent needed)
-- `shared/list-plan-beads.sh` → `test/bats/list-plan-beads.bats`
-- `shared/list-story-beads.sh`
-- `shared/list-impl-tasks-ready.sh` → `test/bats/list-impl-tasks-ready.bats`
-- `shared/list-story-stage-tasks.sh`
-- `shared/get-story-key.sh` → `test/bats/get-story-key.bats`
-- `shared/create-stage-beads.py` → `test/bats/create-stage-beads.bats`
-- `shared/check-bead-titles.py` → `test/bats/check-bead-titles.bats`
-
-**Scripts to update (remove `bd` calls):**
-- `shared/setup-workspace.sh` — remove `bd bootstrap`, `bd dolt show`, `bd dolt pull`, `bd show`;
-  use the GH-based derivation path only.
-- `shared/sweep-stale-tasks.sh` — remove all beads-read logic; GH-only sweep.
-- `shared/apply-needs-input.sh` — remove `beads-write.sh update --status open`; replace with
-  GH label changes (`remove state:planning|implementing`, `add needs-input`).
-- `shared/planner-error-exit.sh` — remove `beads-write.sh update --status open`.
-- `shared/worker-error-exit.sh` — remove `beads-write.sh update --status open`.
-- `shared/pipeline-helpers.sh` — remove `beads_task_id_by_title` function; keep `extract_priority`
-  and `has_needs_input`.
-- `shared/publish-stage.sh` — remove all beads verify/close logic; GH-only.
-- `shared/check-work-needed.py` — remove all `bd list` / `bd ready` subprocess calls;
-  GH-only checks. Update to match the final Majordomo step set.
-
-**`majordomo/system-prompt.md`:**
-- Remove all beads references from Steps 3, 5, 6, 8, 9, 10.
-- Remove the `bd show` helper from Step 4.
-- Remove `check-bead-titles.py` reference.
-
-**`minordomo-sweep/Jenkinsfile`:**
-- Remove `bd bootstrap` / `bd dolt pull` / `bd dolt push` from the sweep script call
-  (but keep the Jenkinsfile structure; Dockerfile/`bd` removal is Stage 10).
-
-**Tests:**
-- Delete test files for removed scripts.
-- Update remaining test files to remove bd mocks.
-- `make test` passes (all removed tests no longer fail; remaining tests cover GH-only behavior).
-
-### Acceptance Criteria
-- No `bd` command is called by any script in `shared/` (verified by `grep -r 'bd ' shared/`)
-- `majordomo/system-prompt.md` contains no `bd` or `beads-write` references
-- `sweep-stale-tasks.sh` works with GH-only logic
-- `make test` passes
-
----
-
-## Stage 10: Remove beads from Jenkinsfiles, Dockerfile, and `.beads/`; update docs
-
-### Description
-
-Remove `bd` from all Jenkinsfiles, the container image Dockerfile, and hooks. Delete `.beads/`.
-Update CLAUDE.md, `docs/GETTING_AROUND.md`, `docs/WORKFLOWS.md`, and agent system prompts to
-describe the GH-issues model. File the migration-complete sentinel GH issue.
-
-**`majordomo/Jenkinsfile` changes:**
-- Remove `bd bootstrap`, `bd dolt show`, `bd dolt pull`, `bd list`, `bd dolt push` calls.
-- Remove the Beads Status stage entirely.
-- Remove `python3 shared/check-bead-titles.py` from the step.
-
-**`minordomo-steps/Jenkinsfile` changes:**
-- Remove `bd show`, `bd list`, `bd dolt pull`, `bd dolt push` calls.
-- Remove the Beads Status stage.
-- Remove `BEADS_TASK_ID` parameter (keep `EPIC_KEY` and `START_STAGE_NUM`).
-
-**`minordomo-sweep/Jenkinsfile` changes:**
-- Remove `bd bootstrap`, `bd dolt pull`, `bd dolt push`.
-
-**`shared/agent-pipeline.Jenkinsfile` changes:**
-- Remove `bd list`, `bd dolt pull`, `bd dolt push` from both planning and worker paths.
-- Change `BEADS_TASK_ID` parameter to `EPIC_KEY` throughout.
-
-**`minordomo-container-builder/Dockerfile` changes:**
-- Remove the `beads CLI (bd)` install block.
-
-**`.claude/settings.json` and `shared/agent-settings.json`:**
-- Remove any hooks that reference `bd`.
-- Remove `bd` from allowed-commands lists if present.
-
-**`shared/pre-bash-guard.sh` changes:**
-- Remove `bd close` guard check (since `bd` is no longer in the image).
-
-**Delete `.beads/` directory:**
-```bash
-git rm -r .beads/
-```
-
-**`CLAUDE.md` and docs updates:**
-- Rewrite the "Beads Issue Tracker" section of CLAUDE.md to describe GH issues as the
-  pipeline's task tracker.
-- Update `docs/GETTING_AROUND.md` and `docs/WORKFLOWS.md` to reflect the new model.
-- Update `minordomo-plan/system-prompt.md` and `minordomo-step/system-prompt.md` to remove
-  beads references.
-
-**Migration-complete sentinel issue:**
-File a GH issue on `wcjordan/minordomo` with title "Remove legacy beads compatibility code" and
-label it `backlog`. This signals that any remaining beads compat code can be cleaned up.
-
-**`make test` passes.**
-
-### Acceptance Criteria
-- `grep -r '\bbd\b' shared/ Jenkinsfiles minordomo-*/Jenkinsfile .claude/ 2>/dev/null` returns no matches
-- `.beads/` directory does not exist
-- `bd` is not installed in the container image Dockerfile
-- `CLAUDE.md` and `docs/` describe the GH-issues-only model
-- `make test` passes
-- A `backlog`-labeled GH issue exists for follow-up cleanup

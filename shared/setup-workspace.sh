@@ -38,8 +38,9 @@ BEADS_STORY_ID=""
 if [[ -z "${BEADS_TASK_ID:-}" ]]; then
     # GH-only path: EPIC_KEY is already set by the caller (e.g. from planning Jenkinsfile).
     # EPIC_KEY format: <repo>-<slug_with_underscores>-<issue_number>
-    # The last segment after '-' is always the numeric issue number; repo is a known prefix.
-    GH_ISSUE_NUMBER="${EPIC_KEY##*-}"
+    # The last segment after '-' is the numeric issue number; repo is a known prefix.
+    # An epic migrated from beads keeps its Story bead ID (e.g. minordomo-ofr) as its key, so its
+    # issue number is looked up by the epic-key label below.
     epic_without_issue="${EPIC_KEY%-*}"
     REPO=$(python3 -c "
 import sys, yaml
@@ -56,6 +57,15 @@ sys.exit(1)
         echo "ERROR: could not derive REPO from EPIC_KEY=${EPIC_KEY} — no matching project in config.yaml" >&2
         exit 1
     }
+    GH_ISSUE_NUMBER="${EPIC_KEY##*-}"
+    if [[ ! "$GH_ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+        GH_ISSUE_NUMBER=$(gh api "/repos/wcjordan/${REPO}/issues?labels=epic-key:${EPIC_KEY}&state=all" \
+            --jq '.[0].number // empty')
+        if [[ -z "$GH_ISSUE_NUMBER" ]]; then
+            echo "ERROR: no issue in ${REPO} has the label epic-key:${EPIC_KEY}" >&2
+            exit 1
+        fi
+    fi
     STAGE_NUM=""
 else
     # Beads path: initialize the beads workspace so we can look up task details before cloning.

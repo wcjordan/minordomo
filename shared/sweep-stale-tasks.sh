@@ -87,31 +87,14 @@ print('yes' if age > 12 else 'no')
 " 2>/dev/null) || is_stale="no"
             [ "$is_stale" = "yes" ] || continue
 
-            local ISSUE_TITLE=""
-            ISSUE_TITLE=$(python3 -c "
-import json, sys
-issues = json.loads(sys.argv[1])
-for issue in issues:
-    if str(issue['number']) == '${issue_number}':
-        print(issue.get('title', ''))
-        break
-" "$ISSUES_JSON" 2>/dev/null) || ISSUE_TITLE=""
-
             local EPIC_KEY=""
-            EPIC_KEY=$("${SCRIPT_DIR}/gh-epic-key.sh" "$repo" "$issue_number" "$ISSUE_TITLE" 2>/dev/null) || {
+            EPIC_KEY=$("${SCRIPT_DIR}/resolve-epic-key.sh" "$repo" "$issue_number" 2>/dev/null) || {
                 echo "WARN: Could not derive epic key for GH issue ${repo}#${issue_number}, skipping" >&2
                 continue
             }
 
-            local open_pr_count=0
-            open_pr_count=$(gh pr list \
-                --repo "wcjordan/${repo}" \
-                --head "feature/${EPIC_KEY}" \
-                --state open \
-                --json number 2>/dev/null \
-                | python3 -c "import json,sys; print(len(json.load(sys.stdin)))" 2>/dev/null) || open_pr_count=0
-            [ "${open_pr_count}" -gt 0 ] && continue
-
+            # An open feature PR says nothing about this claim: the epic's draft PR stays open from
+            # the first stage to the last.
             local STAGE_NUM=""
             STAGE_NUM=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$repo" "$issue_number" 2>/dev/null) || STAGE_NUM=""
 
@@ -121,7 +104,7 @@ for issue in issues:
                 COMMIT_MESSAGES=$(gh api \
                     "repos/wcjordan/${repo}/commits?sha=feature/${EPIC_KEY}&per_page=100" \
                     --jq '.[].commit.message' 2>/dev/null) || COMMIT_MESSAGES=""
-                if echo "$COMMIT_MESSAGES" | grep -qxF "Epic-Stage: ${EPIC_KEY}/${STAGE_NUM}"; then
+                if grep -qxF "Epic-Stage: ${EPIC_KEY}/${STAGE_NUM}" <<< "$COMMIT_MESSAGES"; then
                     already_published="yes"
                 fi
             fi

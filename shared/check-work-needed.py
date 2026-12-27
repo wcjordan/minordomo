@@ -4,8 +4,8 @@
 Mirrors the condition under which each step of majordomo/system-prompt.md acts:
 
   Step 3   a GH issue has not been ingested yet
-  Step 5   an open Plan bead can be launched
-  Step 6   an in_progress Plan bead's PR has been merged
+  Step 5   a state:planning issue can be launched
+  Step 6   a state:plan-awaiting-review issue's plan PR has been merged
   Step 8   an implementation task can be launched
   Step 9   a Story's stages are all closed and its PR is missing or not finalized
   Step 10  a Story's stages are all closed and its PR has been merged
@@ -64,69 +64,26 @@ def stage_children(story_id, *flags):
     return [t for t in children if t.get("title", "").startswith("Stage")]
 
 
-def plan_pr_merged(task):
-    epic_key, _, repo = story_info(task["id"])
-    proc = subprocess.run([str(SHARED / "check-pr-merged.sh"), repo, epic_key, task["id"]],
-                          capture_output=True, text=True, timeout=120)
-    # The script exits 1 both for "not merged" and when gh fails; only the latter writes to stderr.
-    if proc.returncode != 0 and proc.stderr.strip():
-        raise RuntimeError(f"check-pr-merged.sh {task['id']}: {proc.stderr.strip()[:300]}")
-    return proc.returncode == 0
-
-
 def check_issues(config):
     for project in config["projects"]:
         for issue in run_json(SHARED / "list-new-issues.sh", project["repo"])["issues"]:
             yield f"new issue {project['repo']}#{issue['number']}"
 
 
+def epics_with_label(config, label):
+    """Yield (repo, epic) for each open epic carrying a pipeline label."""
+    for project in config["projects"]:
+        for epic in run_json(SHARED / "gh-list-epics.sh", project["repo"], label):
+            yield project["repo"], epic
+
+
 def check_planning_work(config):
-    """Step 5: GH issues with state:planning label (primary) plus open beads Plan tasks (fallback)."""
+    # Stage 7 of the GitHub issues migration switches this guard from beads to GH issues.
     impl_tasks = run_json(SHARED / "list-impl-tasks-ready.sh")
     best_impl_priority = min((t.get("priority", 4) for t in impl_tasks), default=4)
-
-    # Primary: GH issues with state:planning.
-    seen_issue_numbers = set()
-    for project in config["projects"]:
-        repo = project["repo"]
-        issues = run_json("gh", "api",
-                          f"repos/wcjordan/{repo}/issues?labels=state:planning&state=open&per_page=100",
-                          "--paginate")
-        allowed = config.get("allowed_gh_users", [])
-        for issue in issues:
-            if issue.get("author", {}).get("login") not in allowed:
-                continue
-            num = issue["number"]
-            seen_issue_numbers.add(num)
-            if needs_input(repo, str(num)):
-                continue
-            priority = _extract_priority_from_labels(issue.get("labels", []))
-            if best_impl_priority >= priority:
-                yield f"GH issue {repo}#{num} is ready for planning"
-                return
-
-    # Fallback: beads Plan tasks not already covered by a GH entry.
-    plans = [t for t in run_json(SHARED / "list-plan-beads.sh") if not awaiting_input(t)]
-    for plan in plans:
-        try:
-            _, issue_number, repo = story_info(plan["id"])
-        except Exception:
-            continue
-        if int(issue_number) in seen_issue_numbers:
-            continue
-        priority = plan.get("priority", 4)
-        if best_impl_priority >= priority:
-            yield f"plan {plan['id']} can be launched"
-            return
-
-
-def _extract_priority_from_labels(labels):
-    """Extract integer priority (0-4) from a list of GH label dicts. Defaults to 2 (P2)."""
-    for label in labels:
-        name = label.get("name", "")
-        if name in ("P0", "P1", "P2", "P3", "P4"):
-            return int(name[1])
-    return 2
+    for repo, epic in epics_with_label(config, "state:planning"):
+        if not epic["needs_input"] and best_impl_priority >= epic["priority"]:
+            yield f"{repo}#{epic['number']} is ready for planning"
 
 
 def check_ready_tasks(_config):
@@ -138,39 +95,9 @@ def check_ready_tasks(_config):
 
 
 def check_merged_plans(config):
-    seen_issue_numbers = set()
-
-    # Primary: GH issues with state:plan-awaiting-review whose planning PR is merged.
-    for project in config["projects"]:
-        repo = project["repo"]
-        issues = run_json("gh", "api",
-                          f"repos/wcjordan/{repo}/issues?labels=state:plan-awaiting-review&state=open&per_page=100",
-                          "--paginate")
-        for issue in issues:
-            num = issue["number"]
-            title = issue.get("title", "")
-            seen_issue_numbers.add(num)
-            epic_key = run(SHARED / "gh-epic-key.sh", repo, str(num), title).strip()
-            merged = run_json("gh", "pr", "list",
-                              "--repo", f"wcjordan/{repo}",
-                              "--head", f"task/{epic_key}",
-                              "--state", "merged",
-                              "--json", "number")
-            if merged:
-                yield f"GH issue {repo}#{num} plan PR merged"
-                return
-
-    # Fallback: beads in-progress plan tasks not already covered by a GH entry.
-    for task in run_json(SHARED / "list-plan-beads.sh", "--status=in_progress"):
-        try:
-            _, issue_number, _ = story_info(task["id"])
-            if int(issue_number) in seen_issue_numbers:
-                continue
-        except Exception:
-            pass
-        if plan_pr_merged(task):
-            yield f"plan PR for {task['id']} merged"
-            return
+    for repo, epic in epics_with_label(config, "state:plan-awaiting-review"):
+        if run(SHARED / "plan-pr-state.sh", repo, epic["epic_key"]).strip() == "merged":
+            yield f"plan PR for {repo}#{epic['number']} merged"
 
 
 def check_stories(config):

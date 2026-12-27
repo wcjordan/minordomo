@@ -11,6 +11,7 @@ Exits non-zero on parse error or gh-checklist.sh failure.
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -47,12 +48,16 @@ def main():
     if not spec_path.exists():
         sys.exit(f"create-stage-checklist: spec file not found: {spec_file}")
     try:
-        parse_stages(spec_path.read_text())
+        titles = parse_stages(spec_path.read_text())
     except ValueError as e:
         sys.exit(f"create-stage-checklist: {e}")
 
     gh_checklist = Path(__file__).resolve().parent / "gh-checklist.sh"
-    result = subprocess.run([str(gh_checklist), "create", repo, issue_number, spec_file])
+    # Pass only the parsed headings: gh-checklist.sh would also pick up any inside code fences.
+    with tempfile.NamedTemporaryFile("w", suffix=".md") as headings:
+        headings.writelines(f"## Stage {n}: {title}\n" for n, title in enumerate(titles, 1))
+        headings.flush()
+        result = subprocess.run([str(gh_checklist), "create", repo, issue_number, headings.name])
     sys.exit(result.returncode)
 
 

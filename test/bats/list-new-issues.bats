@@ -55,11 +55,12 @@ MOCK
     [[ "$output" != *'"number":10'* ]]
 }
 
-@test "beads-ingested issue is NOT skipped (treated as new)" {
+@test "beads-ingested issue is skipped: the epic is migrated, not planned again" {
     gh_issues "wcjordan" '[{"name":"beads-ingested"}]'
     run "$REPO_ROOT/shared/list-new-issues.sh" chalk
     [ "$status" -eq 0 ]
-    [[ "$output" == *'"number": 10'* ]] || [[ "$output" == *'"number":10'* ]]
+    [[ "$output" == *'"skipped_ingested": 1'* ]]
+    [[ "$output" == *'"issues": []'* ]]
 }
 
 @test "backlog issue is skipped" {

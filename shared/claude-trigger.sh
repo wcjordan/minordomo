@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Trigger a Claude Code cloud routine for the planning agent.
-# Usage: claude-trigger.sh <repo> <beads_task_id> <epic_key> <feature_branch> <gh_issue_number>
+# Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>
 # Reads CLAUDE_ROUTINE_FIRE_URL_<UPPER_REPO> and CLAUDE_ROUTINE_TOKEN_<UPPER_REPO> from environment.
 # Hyphens in repo names are converted to underscores in the env var suffix (e.g. gcp-setup → GCP_SETUP).
 # On success: prints the claude_code_session_url from the response body to stdout and exits 0.
@@ -8,13 +8,10 @@
 
 set -euo pipefail
 
-repo="${1:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
-beads_task_id="${2:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
-epic_key="${3:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
-feature_branch="${4:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
-gh_issue_number="${5:?Usage: claude-trigger.sh <repo> <beads_task_id|-> <epic_key> <feature_branch> <gh_issue_number>}"
-# beads_task_id may be '-' (placeholder) for GH-only epics with no beads task; pass as empty in payload.
-[[ "$beads_task_id" == "-" ]] && beads_task_id=""
+repo="${1:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
+epic_key="${2:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
+feature_branch="${3:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
+gh_issue_number="${4:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
 
 # Convert repo name to env var suffix: hyphens → underscores, lowercase → uppercase
 repo_upper=$(echo "${repo//-/_}" | tr '[:lower:]' '[:upper:]')
@@ -35,8 +32,8 @@ if [ -z "$token" ]; then
     exit 1
 fi
 
-payload=$(printf '{"text": "BEADS_TASK_ID=%s EPIC_KEY=%s REPO=%s FEATURE_BRANCH=%s GH_ISSUE_NUMBER=%s"}' \
-    "$beads_task_id" "$epic_key" "$repo" "$feature_branch" "$gh_issue_number")
+payload=$(printf '{"text": "EPIC_KEY=%s REPO=%s FEATURE_BRANCH=%s GH_ISSUE_NUMBER=%s"}' \
+    "$epic_key" "$repo" "$feature_branch" "$gh_issue_number")
 
 tmp_body=$(mktemp)
 trap 'rm -f "$tmp_body"' EXIT
@@ -48,12 +45,12 @@ http_code=$(curl -s -o "$tmp_body" -w "%{http_code}" -X POST \
     -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
     --data "$payload" \
     "$fire_url") || {
-    echo "ERROR: curl failed when triggering cloud routine for repo '${repo}' task '${beads_task_id}'" >&2
+    echo "ERROR: curl failed when triggering cloud routine for repo '${repo}' epic '${epic_key}'" >&2
     exit 1
 }
 
 if [ "${http_code}" != "200" ]; then
-    echo "ERROR: Cloud routine trigger returned HTTP ${http_code} (expected 200) for repo '${repo}' task '${beads_task_id}'" >&2
+    echo "ERROR: Cloud routine trigger returned HTTP ${http_code} (expected 200) for repo '${repo}' epic '${epic_key}'" >&2
     exit 1
 fi
 

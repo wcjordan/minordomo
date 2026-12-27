@@ -29,6 +29,12 @@ if ! command -v bats &>/dev/null; then
 fi
 ok "bats $(bats --version)"
 
+if ! command -v jq &>/dev/null; then
+    echo "  Installing jq..."
+    brew install jq
+fi
+ok "$(jq --version)"
+
 if ! python3 -c "import yaml" &>/dev/null; then
     echo "  Installing pyyaml..."
     pip3 install pyyaml -q
