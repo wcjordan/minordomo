@@ -13,7 +13,7 @@ using an Implementation Stages checklist in the issue body.
 
 ```
 (filed) → pipeline-ingested + state:planning
-        → state:plan-awaiting-review   (planning agent launched)
+        → state:plan-awaiting-review   (planning agent launched; back to state:planning if it ends without a plan PR)
         → state:implementing           (plan PR merged; checklist created)
         → state:awaiting-final-review  (all stages pushed)
         → (closed)                     (feature PR merged)
@@ -27,10 +27,18 @@ using an Implementation Stages checklist in the issue body.
 | `state:implementing` | Plan approved; checklist created; workers running |
 | `stage-in-progress` | A worker job holds the claim for the current stage |
 | `state:awaiting-final-review` | All stages pushed; feature PR needs finalizing/review |
-| `needs-input` | Worker hit a blocker requiring human input; stage paused |
+| `needs-input` | The planning agent has questions, or an agent hit a blocker; paused until a human answers and removes the label |
+| `state:blocked-untrusted-edit` | The issue body was last edited by someone not in `allowed_gh_users`; paused until an allowed user removes the label |
+| `epic-key:<key>` | The epic key of an issue migrated from beads |
+| `P0`–`P4` | Priority (`P0` is highest); `P2` is applied at ingestion if none is set |
+| `backlog`, `skip` | Majordomo ignores the issue |
 
 If the worker hits a blocker requiring human input, it applies the `needs-input` label to the GH Issue
 and releases the `stage-in-progress` claim so it can be re-claimed once the human resolves the blocker.
+
+Before each Majordomo run, `shared/requeue-planning.sh` returns an issue to `state:planning` if its planning session
+ended without a plan PR: either it asked questions, or it started over 12 hours ago and probably crashed. The issue
+is planned again once `needs-input` is removed.
 
 ---
 
@@ -39,19 +47,19 @@ and releases the `stage-in-progress` claim so it can be re-claimed once the huma
 All merges across branches require a human-reviewed PR. Agents never merge directly.
 
 ```
-<base_branch> (bootstrap by default)
-└── feature/story-bead-id        (Epic/Story branch)
-    ├── task/story-bead-id.0     (planning task; spec doc PR → feature/story-bead-id)
-    ├── commit: stage 1          (draft PR feature/story-bead-id → base opened here)
+<base_branch> (`base_branch` in shared/config.yaml; main)
+└── feature/<epic-key>           (epic branch)
+    ├── task/<epic-key>          (planning; spec doc PR → feature/<epic-key>)
+    ├── commit: stage 1          (draft PR feature/<epic-key> → base opened here)
     ├── commit: stage 2
     └── commit: stage 3
 ```
 
-- **Feature branch** — created by the planning agent; holds the spec doc (`docs/planning/story-bead-id-spec.md`) during implementation; the spec is deleted before the PR is marked ready
-- **Task branches** — used by planning tasks only; named `task/<ticket-id>`
+- **Feature branch** — created by the planning agent; holds the spec doc (`docs/planning/<epic-key>-spec.md`) during implementation; the spec is deleted before the PR is marked ready
+- **Task branches** — used by the planning agent only; named `task/<epic-key>`
 - **task → feature PR** — the plan PR; merging it approves the plan
-- **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are closed, Majordomo (Step 9) cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
-- **Partial branches** — `partial/<ticket-id>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
+- **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are done, Majordomo (Step 9) cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
+- **Partial branches** — `partial/<epic-key>-<stage>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
 
 Workers commit locally and never push. After each worker exits, `shared/publish-stage.sh` checks that it succeeded, folds its commits into one (tagged with an `Epic-Stage: <epic-key>/<N>` trailer), pushes the feature branch, ticks the checklist for that stage, and transitions labels when appropriate. If a stage fails, the run stops there; because finished stages are already ticked in the checklist, a later run resumes at the failed stage. If new commits were pushed to the feature branch while a stage ran, its commit is rebased onto them; if they conflict, the stage fails.
 
@@ -61,9 +69,9 @@ Repos that only allow squash merges get one commit per epic on the base branch; 
 
 ## Spec Documents
 
-The implementation plan lives as a markdown file on the feature branch (`docs/planning/story-bead-id-spec.md`). It is created by the planning agent on its task branch and arrives on the feature branch when the planning PR is merged.
+The implementation plan lives as a markdown file on the feature branch (`docs/planning/<epic-key>-spec.md`). It is created by the planning agent on its task branch and arrives on the feature branch when the planning PR is merged.
 
-Stage ordering is determined by the beads dependency chain wired by Majordomo during Plan Approval Spinoff (Step 6k); each stage N depends on stage N−1.
+Stages are the spec's `## Stage N: <title>` headings. During Plan Approval Spinoff (Step 6), Majordomo copies them in order into the Implementation Stages checklist in the issue body (`shared/create-stage-checklist.py`).
 
 When a stage's implementation reveals necessary changes to the plan, the spec doc is updated and included in that stage's commit, so later stages pick it up from the feature branch.
 
@@ -92,7 +100,7 @@ Work that is waiting on a human (a PR to review, a `needs-input` label) does not
 
 **Selecting a worker target (Step 8):** `shared/gh-list-impl-ready.sh` surfaces all `state:implementing` epics with an unchecked stage and no `stage-in-progress` claim. Majordomo ranks them:
 1. Epics with at least one stage already ticked in the checklist (continuity)
-2. Epic priority label: `P0` > `P1` > `P2` > unlabelled
+2. Epic priority label: `P0` > `P1` > `P2` > `P3` > `P4`; an unlabelled epic counts as `P2`
 3. Issue number (ascending) as a tiebreaker
 
 Majordomo launches at most one worker per run via `minordomo-steps` (which runs all stages for the selected epic in sequence), and skips worker launch if a planning agent was launched that run. The `minordomo-step` job is retained for manual single-stage runs but is no longer triggered automatically by Majordomo.
@@ -106,5 +114,5 @@ Stage ordering within an epic is determined by the checklist order in the issue 
 ## Future Directions
 
 - **GH Actions migration** — when ready, Jenkinsfile logic moves to workflow YAML; Majordomo, planning agent, worker, and sweep job code remain unchanged
-- **Parallel workers** — Majordomo launches N workers; `In Progress` transition is the atomic claim
+- **Parallel workers** — Majordomo launches N workers; needs an atomic claim, since `gh-claim-stage.sh` is check-then-set
 - **WIP commits** — if task failure rates or durations warrant it, introduce mid-task commits to reduce lost work on Jenkins crash

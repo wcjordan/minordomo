@@ -1,6 +1,6 @@
 # minordomo
 
-Automated development pipeline. A scheduled **Majordomo** agent ingests GitHub Issues, drives them through planning (via a Planning Agent) and implementation (via Worker agents), and coordinates work via beads.
+Automated development pipeline. A scheduled **Majordomo** agent ingests GitHub Issues, drives them through planning (via a Planning Agent) and implementation (via Worker agents), and tracks state in the issues' labels and checklists.
 
 See [`docs/GETTING_AROUND.md`](docs/GETTING_AROUND.md) for repo structure and stage overview, [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) for branching model and task prioritization, and [`CLAUDE.md`](CLAUDE.md) for agent trust model and implementation patterns.
 
@@ -10,18 +10,18 @@ See [`docs/GETTING_AROUND.md`](docs/GETTING_AROUND.md) for repo structure and st
 
 ```
 GitHub Issues → Majordomo (Jenkins cron)
-                    ├── Planning Agent (Jenkins job)
+                    ├── Planning Agent (Claude Code cloud session or Jenkins job)
                     └── Worker Agent   (Jenkins job)
 ```
 
 Majordomo runs on a schedule. On each run it:
-1. Ingests new GH Issues → creates Planning Tasks
-2. Launches a Planning Agent for the highest-priority open planning task
-3. Spins off beads Stage tasks from approved plans; stages are sequenced via dependency chain
-4. Launches a Worker Agent to implement the top ready Stage task
-5. Finalizes each epic's feature → main PR when all its Stage tasks are closed
+1. Ingests new GH Issues → labels them for planning
+2. Launches a Planning Agent for the highest-priority issue waiting for a plan
+3. Adds an Implementation Stages checklist to the issue once its plan is approved
+4. Launches a Worker Agent to implement the remaining stages of the top ready epic
+5. Finalizes each epic's feature → main PR when all its stages are done, and closes the issue after it merges
 
-The pipeline is fully operational: it ingests GH Issues, drives them through planning and implementation, and opens feature→main PRs. It also includes beads-based task coordination, a planning priority guard, and automatic cleanup of planning artifacts. Planned future work (spec evolution) is captured in [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md).
+The pipeline is fully operational: it ingests GH Issues, drives them through planning and implementation, and opens feature→main PRs. It also includes a planning priority guard, a stale claim sweep, and automatic cleanup of planning artifacts. Planned future work is captured in [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md).
 
 ---
 
@@ -45,6 +45,11 @@ These are provided by the `gcp-setup` repo. Add them in Jenkins → Manage Jenki
 | `claude-code-oauth-token` | Secret text | Claude Code OAuth token (`claude setup-token`) |
 | `jenkins-api-key` | Secret text | Jenkins API key (generate at `<ROOT>/user/<username>/security/`) |
 | `github-app` | GitHub App | GitHub App providing `GH_TOKEN` at runtime |
+| `discord-webhook-url` | Secret text | Discord webhook for notifications; see [`docs/setup/discord-webhook-setup.md`](docs/setup/discord-webhook-setup.md) |
+| `claude-org-id` | Secret text | Claude organization ID, used by the usage check |
+| `aws-ses-access-key-id`, `aws-ses-secret-access-key` | Secret text | AWS keys for failure emails; see [`docs/setup/aws-ses-setup.md`](docs/setup/aws-ses-setup.md) |
+| `jira-api-key` | Username with password | Still bound by the sweep job and failure notifications, so it must exist |
+| `CLAUDE_ROUTINE_FIRE_URL_<REPO>`, `CLAUDE_ROUTINE_TOKEN_<REPO>` | Secret text | One pair per repo, for cloud planning; see [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md) |
 | `jenkins-gke-sa` | Secret file | GCP service account JSON with `roles/artifactregistry.writer` (build jobs only) |
 
 ### 2. Build and Push the Docker Image
@@ -67,10 +72,12 @@ docker push ${GAR_REPO}/minordomo-image:latest
 
 | Job name | Jenkinsfile path | Trigger |
 |---|---|---|
-| `majordomo` | `majordomo/Jenkinsfile` | Manual trigger; cron scheduling planned as part of Stage 5 |
+| `majordomo` | `majordomo/Jenkinsfile` | Cron, every 30 minutes (`main` branch only) |
 | `majordomo-build-runner` | `minordomo-container-builder/Jenkinsfile` | Weekly cron (Sundays ~2 AM); manual as needed |
-| `minordomo-plan` | `minordomo-plan/Jenkinsfile` | Triggered by Majordomo |
-| `minordomo-step` | `minordomo-step/Jenkinsfile` | Triggered by Majordomo |
+| `minordomo-plan` | `minordomo-plan/Jenkinsfile` | Triggered by Majordomo when `planning_mode` is `jenkins` |
+| `minordomo-steps` | `minordomo-steps/Jenkinsfile` | Triggered by Majordomo |
+| `minordomo-step` | `minordomo-step/Jenkinsfile` | Manual; runs a single stage, interactively by default |
+| `minordomo-sweep` | `minordomo-sweep/Jenkinsfile` | Cron, every 4 hours |
 
 For each: New Item → Pipeline → "Pipeline script from SCM" → point to this repo and the Jenkinsfile path above.
 For each Jenkins pipeline:
@@ -82,6 +89,10 @@ For each Jenkins pipeline:
 - Discard old items
   - Days to keep old items: 60
 
+### 4. Create the Claude Code Routines
+
+The planning agent (with `planning_mode: claude`) and the Librarian run as Claude Code cloud sessions. See [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md) and [`docs/setup/librarian-scheduled-task-setup.md`](docs/setup/librarian-scheduled-task-setup.md).
+
 ---
 
 ## Configuration
@@ -89,24 +100,28 @@ For each Jenkins pipeline:
 `shared/config.yaml` is the central config file read on every Majordomo run.
 
 ```yaml
+planning_mode: claude    # "claude" (cloud session) or "jenkins" (default if unset)
+
 allowed_gh_users:        # GitHub users whose issues Majordomo will process
   - wcjordan
+  - jenkins-flipperkid
 
-base_branch: bootstrap   # branch that new feature branches are created from
+base_branch: main        # branch that new feature branches are created from
 
 projects:                # repos tracked
   - repo: minordomo
   ...
 
-schedule:                # Stage 5: time-of-day gating (not yet enforced)
-  allowed_days: [Mon, Tue, Wed, Thu, Fri]
-  allowed_hours: ["00:00-08:00", "18:00-23:59"]
+schedule:                # when Majordomo may run (shared/check-schedule.py)
+  allowed_days: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+  allowed_hours: ["00:00-23:59"]
+  timezone: America/New_York
 
-usage:                   # Stage 5: Claude usage limits (not yet enforced)
-  weekly_threshold_pct: 50
+usage:                   # skip runs at or above this weekly Claude usage (shared/check-usage.py)
+  weekly_threshold_pct: 85
 ```
 
-To add a new repo: add an entry to `projects`.
+To add a new repo: add an entry to `projects`. If `planning_mode` is `claude`, first create its routine and credentials as described in [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md).
 
 ---
 
@@ -115,5 +130,5 @@ To add a new repo: add an entry to `projects`.
 Local `claude` / Claude Code usage in this repo uses `.claude/settings.local.json`, not `shared/agent-settings.json`. The agent settings are only deployed inside Jenkins job containers.
 
 ```bash
-make test   # shellcheck + bats unit tests + prompt validation
+make test   # shellcheck, prompt validation, setup dry run, safety rules check, bats unit tests
 ```

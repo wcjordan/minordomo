@@ -96,7 +96,7 @@ This naming convention matches what `shared/claude-trigger.sh` looks up at runti
 
 ## Step 3: Update the Majordomo Jenkinsfile
 
-Add the new credentials to the `environment` block in `majordomo/Jenkinsfile`. Add one pair per repo inside the existing `environment { ... }` block:
+The credentials are bound in the `environment` block of the `Majordomo` stage in `majordomo/Jenkinsfile`, which already includes the four repos above. For any other repo, add its pair there:
 
 ```groovy
 environment {
@@ -112,7 +112,7 @@ environment {
 }
 ```
 
-Add these lines to the `Majordomo` stage's `environment` block (not the `Beads Status` stage).
+Jenkins fails the build if a bound credential doesn't exist, so create the credentials (Step 2) first. Don't add them to the `Beads Status` stage.
 
 ---
 
@@ -132,7 +132,7 @@ To check in each repo:
 
 ## Step 5: Switch the Config
 
-Once all four routines are created and credentials are stored in Jenkins, enable cloud planning:
+Cloud planning is currently enabled. When setting up from scratch, enable it once all four routines are created and credentials are stored in Jenkins:
 
 ```yaml
 # shared/config.yaml

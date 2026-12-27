@@ -16,7 +16,12 @@ The `shared/notify-failure.py` script sends emails via Amazon SES when a pipelin
 
 ## Step 1: Verify the Sender Email Address in SES
 
-The sender address defaults to `NOTIFICATION_EMAIL`, which is set to `$JENKINS_USERNAME` (your Gmail address, e.g. `yourname@gmail.com`). Since sender and recipient are the same address, one verification covers both.
+`shared/setup-env.sh` sets both addresses from the first label of `ROOT_DOMAIN`. For `ROOT_DOMAIN=yourname.com`:
+
+- **Recipient** (`NOTIFICATION_EMAIL`): `yourname@gmail.com`
+- **Sender** (`SES_SENDER_EMAIL`): `notifications@yourname.com`
+
+The sender must be verified, either as an address or by verifying its whole domain. While the account is in the SES sandbox, the recipient must be verified too. To verify an address:
 
 1. Open the [AWS SES console](https://console.aws.amazon.com/ses/).
 2. In the left menu, choose **Verified identities** → **Create identity**.
@@ -25,7 +30,7 @@ The sender address defaults to `NOTIFICATION_EMAIL`, which is set to `$JENKINS_U
 
 ### SES Sandbox Note
 
-New AWS accounts are in SES sandbox mode, which restricts sending to verified addresses only. Because sender and recipient are the same verified address, sandbox mode works for this use case.
+New AWS accounts are in SES sandbox mode, which restricts sending to verified addresses only. Sandbox mode works for this use case as long as both the sender and the recipient are verified.
 
 To send to arbitrary recipients in the future, request production access via **Account dashboard** → **Request production access** in the SES console.
 
@@ -44,13 +49,13 @@ To send to arbitrary recipients in the future, request production access via **A
     {
       "Effect": "Allow",
       "Action": "ses:SendEmail",
-      "Resource": "arn:aws:ses:us-east-1:<ACCOUNT_ID>:identity/<YOUR_EMAIL>"
+      "Resource": "arn:aws:ses:us-east-1:<ACCOUNT_ID>:identity/<SENDER_IDENTITY>"
     }
   ]
 }
 ```
 
-Replace `<ACCOUNT_ID>` with your 12-digit AWS account ID and `<YOUR_EMAIL>` with the verified sender address.
+Replace `<ACCOUNT_ID>` with your 12-digit AWS account ID and `<SENDER_IDENTITY>` with the verified sender identity (the address, or the domain if you verified that).
 
 4. Generate an **Access key ID** and **Secret access key** for the user. Save these values — you will need them in Step 3.
 
@@ -89,4 +94,4 @@ The default SES region is `us-east-1`. If you prefer a different region, set the
 | `AWS_ACCESS_KEY_ID`    | Yes      | —                    | AWS access key (from Jenkins cred)   |
 | `AWS_SECRET_ACCESS_KEY`| Yes      | —                    | AWS secret key (from Jenkins cred)   |
 | `AWS_SES_REGION`       | No       | `us-east-1`          | SES region                           |
-| `SES_SENDER_EMAIL`     | No       | `NOTIFICATION_EMAIL` | Sender address (must be verified)    |
+| `SES_SENDER_EMAIL`     | No       | (set by setup-env.sh)| Sender address (must be verified); `NOTIFICATION_EMAIL` if unset |
