@@ -1,12 +1,12 @@
 # Discord Webhook Setup Guide
 
-This guide walks through the one-time Discord and Jenkins configuration required for PR open notifications.
+This guide walks through the one-time Discord and Jenkins configuration required for pipeline notifications.
 
 ---
 
 ## Overview
 
-The `shared/notify-pr-discord.js` script sends a Discord message whenever a PR is opened by the pipeline. It requires:
+The `shared/notify-pr-discord.js` script sends a Discord message whenever a Jenkins job opens a PR or marks one ready for review. `shared/discord-send.js` sends one when an agent in a Jenkins job needs human input. They require:
 
 1. A Discord webhook URL from your Discord server
 2. A Jenkins credential containing the webhook URL
@@ -41,5 +41,5 @@ In your Jenkins instance, create a **Secret text** credential:
 ## Notes
 
 - If the `discord-webhook-url` credential does not exist, Jenkins will fail to inject it and the build will fail. The credential must be created before deploying the Jenkinsfile changes that bind it.
-- The notification script always exits 0 — a Discord delivery failure will not break builds.
-- Notifications fire for all PRs opened by the pipeline: planning spec PRs and feature→main PRs. A feature→main PR sends one message when it is opened as a draft and another when it is ready for review.
+- The notification scripts never fail a build — a Discord delivery failure will not break builds.
+- PR notifications cover feature→main PRs, and planning spec PRs when `planning_mode` is `jenkins`. Cloud planning sessions don't send Discord messages. A feature→main PR sends one message when it is opened as a draft and another when it is ready for review.

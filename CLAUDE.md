@@ -23,7 +23,7 @@ Local development uses `.claude/settings.local.json`.
 - Deny: force pushes, `git commit --no-verify`, `git rebase`, `sudo`, `rm -rf /`, GCP metadata endpoint access
 - Hook: `shared/pre-bash-guard.sh` runs before every Bash invocation as a secondary safety check
 
-Agents run in ephemeral containers with no sensitive files on disk. Credentials arrive as environment variables injected by Jenkins.
+Jenkins agents run in ephemeral containers with no sensitive files on disk. Credentials arrive as environment variables injected by Jenkins. Claude Code cloud sessions don't get these settings; see [Cloud Session Constraints](#cloud-session-constraints).
 
 Safety rules are the single source of truth in `shared/safety-rules.yaml`. Run `shared/generate-safety-rules.sh` to regenerate the deny list in `agent-settings.json` and the pattern blocks in `pre-bash-guard.sh`. Use `make check-safety` to verify committed output matches the generator.
 
@@ -38,13 +38,25 @@ echo '{"tool_input": {"command": "git push origin main"}}' | shared/pre-bash-gua
 
 ---
 
+## Cloud Session Constraints
+
+The Librarian, and the planning agent when `planning_mode: claude` is set in `shared/config.yaml`, run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in three ways:
+
+- **`gh issue`, `gh pr` and GraphQL calls are blocked.** Use `gh api` REST calls instead. Scripts that need GraphQL, such as `shared/gh-verify-trusted-edit.sh` (and so most `shared/gh-checklist.sh` actions), only work from Jenkins jobs.
+- **Branches default to a `claude/` prefix.** Prompts must explicitly tell Claude to use a different branch name, e.g. `task/<epic-key>` or `librarian/<date>`.
+- **Only single-repo sessions load the repo's `CLAUDE.md` and `.claude/settings.json` (including hooks).** Multi-repo sessions load neither, so prefer single-repo sessions. `shared/agent-settings.json` and `shared/pre-bash-guard.sh` are not deployed in either case, so state the safety rules inline in the prompt, as `minordomo-plan/system-prompt-cloud.md` does.
+
+---
+
 ## Agent Startup Sequence
 
-Every agent container sources `shared/bootstrap.sh <mode>` before invoking `claude -p`, which runs these scripts in order:
+Planning and worker containers source `shared/bootstrap.sh <planning|worker>` before invoking Claude, which runs these scripts in order:
 
 1. `shared/setup-env.sh` — derives `GH_TOKEN`, `JENKINS_USERNAME`, `BASE_BRANCH` from Jenkins-injected credentials
-2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json`
-3. `shared/setup-workspace.sh <mode>` — clones the target repo and checks out the feature branch (worker) or a task branch (planning agent); not used by Majordomo
+2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json` and installs the hooks in `~/.claude/hooks/`
+3. `shared/setup-workspace.sh <mode>` — clones the target repo and checks out the feature branch (worker) or a task branch (planning agent)
+
+Majordomo sources only the first two, directly from `majordomo/Jenkinsfile`. Cloud sessions use none of them.
 
 ---
 
@@ -61,31 +73,41 @@ Available functions:
 - **`extract_priority <labels_json>`** — extracts the first P0–P4 label from a GH labels JSON array, defaulting to `P2`
 - **`beads_task_id_by_title <title>`** — legacy migration helper; finds a beads task ID by exact title (still present during beads→GH transition)
 
-`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, optionally reset beads task). Usage:
+`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, optionally reset beads task, release the `stage-in-progress` claim, send a Discord message). Usage:
 
 ```bash
 shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id_or_empty>" "<comment_body>"
 ```
 
-Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if any step fails.
+Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if the label, comment or beads reset fails; releasing the claim and the Discord message are best-effort.
 
-`shared/planner-error-exit.sh` encapsulates the two-step error exit for the planning agent (post GH comment + optionally reset beads task to open). Usage:
+`shared/planner-error-exit.sh` encapsulates the two-step error exit for the Jenkins planning agent (apply `needs-input` and post GH comment + optionally reset beads task to open). Usage:
 
 ```bash
 shared/planner-error-exit.sh "<beads_task_id_or_empty>" "<repo>" "<gh_issue_number>" "<comment_body>"
 ```
 
-Pass "" for `beads_task_id` when the epic is GH-tracked. GH comment is best-effort (failure is logged and execution continues); beads reset (when given) is required (failure causes non-zero exit).
+Pass "" for `beads_task_id` when the epic is GH-tracked. The label and comment are best-effort (failure is logged and execution continues); beads reset (when given) is required (failure causes non-zero exit).
+
+`shared/worker-error-exit.sh` is the worker's equivalent: it applies `needs-input`, posts a GH comment and releases the stage claim, all best-effort. Usage:
+
+```bash
+shared/worker-error-exit.sh "<repo>" "<issue_number>" "<comment_body>"
+```
 
 ---
 
 ## Task Identity & Ordering
 
-**Planning Tasks:** Plan tasks exist in beads only. A beads task is a Plan task if and only if its title **starts with** the literal prefix `Plan:` (case-sensitive, no leading whitespace).
+**Epics:** Each epic is a GitHub Issue, and its state is held in the issue's labels (see [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md)). There are no separate planning or implementation tasks.
 
-**Implementation Tasks:** A beads task is an Implementation Task if and only if its title has the form `Stage N: <title>` and its parent is a `Story:` bead. `shared/list-impl-tasks-ready.sh` skips (with a note on stderr) ready tasks that have no parent or a non-Story parent, such as hand-filed follow-up beads, because `get-story-key.sh` cannot resolve a repo or GH issue for them. It also skips tasks under a Story whose title lacks the `Stage N: ` prefix.
+**Epic key:** `<repo>-<slug>-<issue-number>`, e.g. `minordomo-replace_beads-436`. Branches and spec paths are named after it, so it must not change during an epic's life. Always get it from `shared/resolve-epic-key.sh` (or `gh-list-epics.sh`, which calls it); never derive it from the issue title. Epics migrated from beads keep their Story bead ID as the key, recorded in an `epic-key:<key>` label.
 
-Implementation task titles match the spec doc's `## Stage N: <title>` heading, **including the `Stage N: ` prefix**: jobs use it to find and order a Story's stages. `shared/create-stage-beads.py` creates them; never create or title them by hand. `shared/check-bead-titles.py` runs after Majordomo and fails the build if an unfinished bead is misnamed.
+**Stages:** Each stage is a `Stage N: <title>` item in the `## Implementation Stages` checklist in the issue body. `shared/create-stage-checklist.py` creates the checklist from the spec doc's `## Stage N: <title>` headings, which must be numbered 1..N in order; never write it by hand.
+
+**Trusted edits:** Most `gh-checklist.sh` actions first check that the issue body was last edited by a user in `allowed_gh_users`. If not, the issue gets the `state:blocked-untrusted-edit` label and the pipeline leaves it alone until an allowed user reviews the edit and removes the label.
+
+**Legacy beads:** Epics that were still in beads are moved to GitHub by `shared/migrate-beads-epics.py`, which runs before Majordomo. The remaining beads scripts and `bd` calls are kept only for that transition; don't build on them.
 
 **Stage ordering within an Epic:** determined by the checklist order in the GH issue body — stages are ticked from top to bottom. `gh-checklist.sh first-unchecked` returns the next stage number.
 
@@ -101,10 +123,9 @@ shared/jenkins-trigger.sh minordomo-plan "<epic_key>"
 
 # Worker (multi-step; runs all stages in one Jenkins run)
 shared/jenkins-trigger.sh minordomo-steps "<epic_key>" "<start_stage_num>"
-
-# Worker (manual single-stage)
-shared/jenkins-trigger.sh minordomo-step "<epic_key>" "<stage_num>"
 ```
+
+Run the manual single-stage job, `minordomo-step`, from the Jenkins UI, setting `EPIC_KEY` and `STAGE_NUM`. `jenkins-trigger.sh` sends the stage as `START_STAGE_NUM`, which that job does not read.
 
 ---
 
@@ -137,7 +158,7 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 make test
 ```
 
-Runs shellcheck, bats unit tests (`test/bats/`), and a prompt validation script. Run before committing changes to shell scripts or system prompts.
+Runs shellcheck, a prompt validation script, a dry run of the setup scripts, `make check-safety`, and bats unit tests (`test/bats/`). Run before committing changes to shell scripts or system prompts.
 
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:7510c1e2 -->
