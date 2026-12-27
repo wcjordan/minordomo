@@ -164,3 +164,9 @@ EOF
     [ ! -f "$gh_comment_called" ]
     [ -f "$BATS_TEST_TMPDIR/bd-was-called" ]
 }
+
+@test "empty beads_task_id: comments without calling bd" {
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$MOCKS/bd"
+    run "$SCRIPT" "" myrepo 42 "Planning agent crashed"
+    [ "$status" -eq 0 ]
+}

@@ -35,9 +35,11 @@ minordomo/
 │   ├── setup-claude.sh      — Deploys agent settings
 │   ├── setup-workspace.sh   — Clones repo, checks out feature/task branches
 │   ├── check-work-needed.py — Pre-launch check: skips Claude when Majordomo has nothing to do
-│   ├── create-stage-beads.py — Creates a Story's Stage beads from its spec doc
-│   ├── check-bead-titles.py — Post-run check: fails Majordomo's build if a bead is misnamed
-│   ├── publish-stage.sh     — Publishes a finished stage: one commit, the epic PR, bead updates
+│   ├── gh-list-epics.sh     — Lists open epics by pipeline label; used by Majordomo and check-work-needed.py
+│   ├── gh-checklist.sh      — Manages the Implementation Stages checklist in a GH issue body
+│   ├── gh-state-label.sh    — Adds, removes, or checks pipeline state labels on GH issues
+│   ├── publish-stage.sh     — Publishes a finished stage: one commit, the epic PR, checklist tick
+│   ├── migrate-beads-epics.py — Migrates epics still in beads to GH issue tracking; run before Majordomo
 │   ├── notify-failure.py    — Sends SES failure email; always exits 0 (notification failure must not break builds)
 │   └── notify-pr-discord.js — Sends Discord message for each PR URL found in run log; always exits 0
 ├── test/
@@ -73,7 +75,7 @@ The pipeline is fully operational. Key capabilities:
 | Task prioritization | Ready promotion, continuity/priority/rank ordering |
 | Worker agents | Implement and commit each stage; the job publishes it to the epic's single PR; multi-step runs (`minordomo-steps`) execute all stages for an epic in a single Jenkins run |
 | Feature→main PRs | One per epic; opened as a draft after the first stage, then cleaned up and marked ready when all Stage tasks are closed |
-| Beads coordination | `bd` CLI for task tracking; `bd ready` for task selection |
+| GH issue state tracking | Pipeline state labels and checklist in GH issue body; `gh-list-epics.sh` for state queries |
 | Planning priority guard | Defers planning if higher-priority implementation work is available |
 | Idle skip | Majordomo only launches Claude when a GH issue, bead or PR needs action |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |

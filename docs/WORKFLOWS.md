@@ -4,43 +4,33 @@ How work flows through the minordomo pipeline: status transitions, branching, sp
 
 ---
 
-## Beads Status Flows
+## GH Issue State Flows
 
-### Plan Task
+Each epic is a GitHub Issue. Majordomo tracks state using pipeline labels on the issue, and progress
+using an Implementation Stages checklist in the issue body.
+
+### Epic State Transitions
 
 ```
-open → in_progress → closed
+(filed) → pipeline-ingested + state:planning
+        → state:plan-awaiting-review   (planning agent launched)
+        → state:implementing           (plan PR merged; checklist created)
+        → state:awaiting-final-review  (all stages pushed)
+        → (closed)                     (feature PR merged)
 ```
 
-| Status | Meaning |
+| Label | Meaning |
 |---|---|
-| open | Created by Majordomo (Step 3); available for a planning agent to claim |
-| in_progress | Planning agent has claimed the task and is actively working |
-| blocked | Waiting on a dependency (e.g. an upstream Plan task is not yet closed) |
-| closed | Plan approved; Majordomo spun off Stage tasks (Step 6) |
+| `pipeline-ingested` | Majordomo has ingested the issue (applied permanently) |
+| `state:planning` | Waiting for a planning agent to run |
+| `state:plan-awaiting-review` | Planning agent launched; waiting for plan PR to merge |
+| `state:implementing` | Plan approved; checklist created; workers running |
+| `stage-in-progress` | A worker job holds the claim for the current stage |
+| `state:awaiting-final-review` | All stages pushed; feature PR needs finalizing/review |
+| `needs-input` | Worker hit a blocker requiring human input; stage paused |
 
-Plan tasks live entirely in beads and are identified by the `Plan:` title prefix.
-
-### Story
-
-Story beads are container beads — they do not move through a status lifecycle. A Story bead is created `open` by Majordomo (Step 3) when a GH Issue is ingested and remains `open` throughout all planning and implementation work beneath it. Majordomo polls open Story beads (Step 9) to detect when all Stage children are closed and then finalizes the feature → base PR. The Story bead is closed (Step 10) after that PR merges.
-
-### Stage (Implementation Task)
-
-```
-open → in_progress → closed
-         ↓
-        open  (needs-input revert)
-```
-
-| Status | Meaning |
-|---|---|
-| open | Created by Majordomo (Step 6) when the Plan bead is approved; no blockers remain |
-| blocked | Earlier Stage sibling is not yet closed; `bd ready` excludes this task |
-| in_progress | Claimed by Majordomo (Step 8) just before launching the worker, or by the worker job when it reaches this stage |
-| closed | The stage's commit was pushed to the feature branch by the worker job (`shared/publish-stage.sh`) |
-
-If the worker hits a blocker requiring human input, it applies the `needs-input` label to the GH Issue and moves the Stage bead back to `open` so it can be re-claimed once the human resolves the blocker. Stage tasks are identified by the `Stage N:` title prefix.
+If the worker hits a blocker requiring human input, it applies the `needs-input` label to the GH Issue
+and releases the `stage-in-progress` claim so it can be re-claimed once the human resolves the blocker.
 
 ---
 
@@ -63,7 +53,7 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 - **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are closed, Majordomo (Step 9) cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
 - **Partial branches** — `partial/<ticket-id>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
 
-Workers commit locally and never push. After each worker exits, `shared/publish-stage.sh` checks that it succeeded, folds its commits into one (tagged with a `Beads-Task: <ticket-id>` trailer), pushes the feature branch, claims the next stage, and closes this one. If a stage fails, the run stops there; because finished stages are already closed, a later run resumes at the failed stage. If new commits were pushed to the feature branch while a stage ran, its commit is rebased onto them; if they conflict, the stage fails.
+Workers commit locally and never push. After each worker exits, `shared/publish-stage.sh` checks that it succeeded, folds its commits into one (tagged with an `Epic-Stage: <epic-key>/<N>` trailer), pushes the feature branch, ticks the checklist for that stage, and transitions labels when appropriate. If a stage fails, the run stops there; because finished stages are already ticked in the checklist, a later run resumes at the failed stage. If new commits were pushed to the feature branch while a stage ran, its commit is rebased onto them; if they conflict, the stage fails.
 
 Repos that only allow squash merges get one commit per epic on the base branch; the per-stage commits are for reviewing the PR.
 
@@ -83,16 +73,16 @@ Before marking the feature→main PR ready (Step 9), Majordomo first reviews the
 
 ## When Majordomo Runs
 
-The Majordomo job runs every 30 minutes, but only launches Claude when there is something to do. `shared/check-work-needed.py` checks GitHub and beads for the conditions each step acts on:
+The Majordomo job runs every 30 minutes, but only launches Claude when there is something to do. `shared/check-work-needed.py` checks GitHub for the conditions each step acts on:
 
 | Condition | Step |
 |---|---|
 | A GH issue has not been ingested | 3 |
-| A Plan bead can be launched (open, no `needs-input`, not deferred by the priority guard) | 5 |
-| The PR of an in-progress Plan bead was merged | 6 |
-| A Stage bead can be launched (ready, no `needs-input`, no sibling in progress) | 8 |
-| All of a Story's stages are closed and its PR is missing or not finalized | 9 |
-| All of a Story's stages are closed and its PR was merged | 10 |
+| A `state:planning` issue can be launched (no `needs-input`, not deferred by the priority guard) | 5 |
+| A `state:plan-awaiting-review` issue's plan PR was merged | 6 |
+| A `state:implementing` issue has an unchecked stage and no `stage-in-progress` claim | 8 |
+| A `state:awaiting-final-review` issue's PR is missing or not finalized | 9 |
+| A `state:awaiting-final-review` issue's PR was merged | 10 |
 
 Work that is waiting on a human (a PR to review, a `needs-input` label) does not launch Claude. If a check fails, Claude is launched anyway so the problem is reported.
 
@@ -100,15 +90,16 @@ Work that is waiting on a human (a PR to review, a `needs-input` label) does not
 
 ## Prioritization (Step 8)
 
-**Selecting a worker target (Step 8):** `bd ready` surfaces all unblocked, unclaimed Stage tasks. Majordomo excludes tasks whose Epic has a Stage sibling `in_progress`, then ranks the remainder:
-1. Tasks whose Epic has at least one Stage task already closed (continuity)
+**Selecting a worker target (Step 8):** `shared/gh-list-impl-ready.sh` surfaces all `state:implementing` epics with an unchecked stage and no `stage-in-progress` claim. Majordomo ranks them:
+1. Epics with at least one stage already ticked in the checklist (continuity)
 2. Epic priority label: `P0` > `P1` > `P2` > unlabelled
+3. Issue number (ascending) as a tiebreaker
 
-Majordomo launches at most one worker per run via `minordomo-steps` (which runs all stages for the selected Epic in sequence), and skips worker launch if a planning agent was launched that run. The `minordomo-step` job is retained for manual single-stage runs but is no longer triggered automatically by Majordomo.
+Majordomo launches at most one worker per run via `minordomo-steps` (which runs all stages for the selected epic in sequence), and skips worker launch if a planning agent was launched that run. The `minordomo-step` job is retained for manual single-stage runs but is no longer triggered automatically by Majordomo.
 
-**Planning agent priority guard (Step 5):** Before launching a planning agent, Majordomo checks whether any higher-priority implementation tasks are available in beads (`bd ready`). If the best unblocked, unclaimed implementation task has a strictly lower numeric priority (0=P0 best) than the selected planning task, the planning agent launch is deferred and Step 8 handles implementation work instead. Equal priorities or no beads-eligible implementation tasks → planning agent proceeds as normal.
+**Planning agent priority guard (Step 5):** Before launching a planning agent, Majordomo checks whether any higher-priority implementation work is available via `gh-list-impl-ready.sh`. If the best ready epic has a strictly lower numeric priority (0=P0 best) than the selected planning issue, the planning agent launch is deferred and Step 8 handles implementation work instead. Equal priorities or no ready implementation epics → planning agent proceeds as normal.
 
-Stage ordering and eligibility are entirely beads-based: `bd ready` surfaces only tasks with no open blockers (all prior Stage siblings closed). No explicit "Promote to Ready" step is needed — the beads dependency graph created during Plan Approval Spinoff (Step 6k) handles sequencing automatically.
+Stage ordering within an epic is determined by the checklist order in the issue body — stages are ticked from top to bottom, and `gh-checklist.sh first-unchecked` returns the next stage number to run.
 
 ---
 

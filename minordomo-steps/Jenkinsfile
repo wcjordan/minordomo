@@ -1,13 +1,15 @@
 // Multi-step worker job: runs all implementation stages for an epic in a single Jenkins run.
 // Each stage becomes one commit on the epic's feature branch, which has a single PR to the base
-// branch. shared/publish-stage.sh pushes the commit, opens the PR and advances the beads.
-// BEADS_TASK_ID is the first (or resumption) stage task ID to run from.
+// branch. shared/publish-stage.sh pushes the commit, opens the PR on the first stage, and ticks
+// the GH checklist. The stage claim is held for the whole job and released by publish-stage.sh
+// on the final stage.
 
 def GAR_HOST = 'us-east4-docker.pkg.dev'
 def GAR_REPO = "${GAR_HOST}/${env.GCP_PROJECT}/default-gar"
 
 properties([parameters([
-    string(name: 'BEADS_TASK_ID', description: 'Beads stage task ID to start from (first or resumption)', trim: true),
+    string(name: 'EPIC_KEY', description: 'Epic key to run (e.g. minordomo-ofr)', trim: true),
+    string(name: 'START_STAGE_NUM', description: 'Stage number to start from (1 for a fresh run, N for resumption)', trim: true),
 ])])
 
 def workerPodYaml = """
@@ -30,26 +32,6 @@ spec:
         memory: "4Gi"
 """
 
-def majordomoPodYaml = """
-apiVersion: v1
-kind: Pod
-spec:
-  securityContext:
-    fsGroup: 1000
-  containers:
-  - name: majordomo
-    image: ${GAR_REPO}/minordomo-image:latest
-    command: [cat]
-    tty: true
-    resources:
-      requests:
-        cpu: "100m"
-        memory: "256Mi"
-      limits:
-        cpu: "500m"
-        memory: "512Mi"
-"""
-
 timestamps {
     try {
         podTemplate(yaml: workerPodYaml) {
@@ -68,50 +50,28 @@ timestamps {
                                         set -euo pipefail
                                         export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
                                         export INTERACTIVE_MODE=false
+                                        export START_STAGE_NUM="${params.START_STAGE_NUM}"
 
                                         # Bootstrap: clone repo, check out the feature branch.
-                                        # Sets REPO, EPIC_KEY, FEATURE_BRANCH, SHARED, BEADS_DIR, GH_ISSUE_NUMBER.
+                                        # Sets REPO, EPIC_KEY, FEATURE_BRANCH, SHARED, GH_ISSUE_NUMBER, STAGE_NUM.
                                         source shared/bootstrap.sh worker
 
-                                        # We are now inside \${REPO}/. SHARED and BEADS_DIR are absolute paths.
+                                        # We are now inside \${REPO}/. SHARED is an absolute path.
 
-                                        # Derive the Story bead ID from the starting task.
-                                        STORY_BEAD_ID=\$(bd show "${params.BEADS_TASK_ID}" --json | python3 -c "import json,sys; t=json.load(sys.stdin); print(t[0].get('parent') or '')")
-                                        if [[ -z "\$STORY_BEAD_ID" ]]; then
-                                            echo "ERROR: could not derive STORY_BEAD_ID from task ${params.BEADS_TASK_ID}" >&2
+                                        TOTAL_STAGES=\$("\$SHARED/gh-checklist.sh" count "\$REPO" "\$GH_ISSUE_NUMBER")
+                                        if [[ -z "\$TOTAL_STAGES" || "\$TOTAL_STAGES" -lt 1 ]]; then
+                                            echo "ERROR: could not determine total stages for \$REPO#\$GH_ISSUE_NUMBER" >&2
                                             exit 1
                                         fi
 
-                                        # Get ordered stage task IDs (all statuses, ascending stage number).
-                                        mapfile -t STAGE_ARRAY < <("\$SHARED/list-story-stage-tasks.sh" "\$STORY_BEAD_ID")
-                                        if [[ \${#STAGE_ARRAY[@]} -eq 0 ]]; then
-                                            echo "ERROR: no Stage tasks found for story \$STORY_BEAD_ID" >&2
-                                            exit 1
-                                        fi
-
-                                        # Find the index of the starting task in the ordered list.
-                                        START_INDEX=-1
-                                        for i in "\${!STAGE_ARRAY[@]}"; do
-                                            if [[ "\${STAGE_ARRAY[\$i]}" == "${params.BEADS_TASK_ID}" ]]; then
-                                                START_INDEX=\$i
-                                                break
-                                            fi
-                                        done
-                                        if [[ \$START_INDEX -eq -1 ]]; then
-                                            echo "ERROR: starting task ${params.BEADS_TASK_ID} not found in stage list for \$STORY_BEAD_ID" >&2
-                                            exit 1
-                                        fi
-
-                                        bd list | tee /tmp/beads-output.txt
-
+                                        CURRENT_STAGE="${params.START_STAGE_NUM}"
                                         OVERALL_EXIT=0
 
-                                        for ((i = START_INDEX; i < \${#STAGE_ARRAY[@]}; i++)); do
-                                            export BEADS_TASK_ID="\${STAGE_ARRAY[\$i]}"
-                                            NEXT_TASK_ID="\${STAGE_ARRAY[\$((i + 1))]:-}"
+                                        for ((CURRENT_STAGE = ${params.START_STAGE_NUM}; CURRENT_STAGE <= TOTAL_STAGES; CURRENT_STAGE++)); do
+                                            export STAGE_NUM="\$CURRENT_STAGE"
                                             STAGE_BASE_SHA=\$(git rev-parse HEAD)
-                                            STAGE_OUTPUT="/tmp/claude-output-\${BEADS_TASK_ID}.json"
-                                            STAGE_REPORT="/tmp/prompt-output-\${BEADS_TASK_ID}.txt"
+                                            STAGE_OUTPUT="/tmp/claude-output-stage\${CURRENT_STAGE}.json"
+                                            STAGE_REPORT="/tmp/prompt-output-stage\${CURRENT_STAGE}.txt"
 
                                             CLAUDE_EXIT=0
                                             claude -p "\$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
@@ -123,8 +83,12 @@ timestamps {
                                                 break
                                             fi
 
-                                            # Also claims the next stage. Its run log is appended to the stage's report.
-                                            if ! "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" "\$STAGE_REPORT" "\$NEXT_TASK_ID" \\
+                                            MORE_STAGES=""
+                                            if [[ \$CURRENT_STAGE -lt \$TOTAL_STAGES ]]; then
+                                                MORE_STAGES="true"
+                                            fi
+
+                                            if ! "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" "\$STAGE_REPORT" "\$MORE_STAGES" \\
                                                     > /tmp/publish-output.txt; then
                                                 OVERALL_EXIT=1
                                             fi
@@ -132,72 +96,33 @@ timestamps {
                                             [[ \$OVERALL_EXIT -eq 0 ]] || break
                                         done
 
-                                        # Return to workspace root for beads sync and reporting.
+                                        # Return to workspace root for reporting.
                                         cd ../
 
-                                        # PR notification: runs before the beads sync so a failed push cannot
-                                        # suppress notifications for PRs that were already opened.
+                                        # Collect all stage reports for PR notification and build description.
                                         > /tmp/prompt-output.txt
-                                        for TASK_ID in "\${STAGE_ARRAY[@]}"; do
-                                            STAGE_REPORT="/tmp/prompt-output-\${TASK_ID}.txt"
+                                        for ((S = ${params.START_STAGE_NUM}; S <= TOTAL_STAGES; S++)); do
+                                            STAGE_REPORT="/tmp/prompt-output-stage\${S}.txt"
                                             if [[ -f "\$STAGE_REPORT" ]]; then
                                                 cat "\$STAGE_REPORT" >> /tmp/prompt-output.txt
                                                 echo "" >> /tmp/prompt-output.txt
-                                                # Notify per stage so each stage's run log is parsed on its own.
                                                 DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js "\$STAGE_REPORT" || true
                                             fi
                                         done
 
-                                        bd dolt pull && bd dolt push
-
                                         exit \$OVERALL_EXIT
                                     """
                                 }
-                                def beadsOutput = sh(
-                                    script: 'cat /tmp/beads-output.txt /tmp/prompt-output.txt 2>/dev/null || true',
+                                def output = sh(
+                                    script: 'cat /tmp/prompt-output.txt 2>/dev/null || true',
                                     returnStdout: true
                                 ).trim()
-                                if (beadsOutput) currentBuild.description = beadsOutput
+                                if (output) currentBuild.description = output
                                 def hasErrors = sh(
                                     script: 'python3 shared/check-run-errors.py /tmp/prompt-output.txt',
                                     returnStatus: true
                                 ) == 1
                                 if (hasErrors) currentBuild.result = 'FAILURE'
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        podTemplate(yaml: majordomoPodYaml) {
-            node(POD_LABEL) {
-                stage('Beads Status') {
-                    timeout(time: 5, unit: 'MINUTES') {
-                        withCredentials([
-                            usernamePassword(credentialsId: 'github-app', usernameVariable: 'GH_APP_USR', passwordVariable: 'GH_APP_PSW'),
-                        ]) {
-                            checkout scm
-                            container('majordomo') {
-                                sh '''
-                                    set -euo pipefail
-                                    source shared/setup-env.sh
-
-                                    gh auth setup-git
-                                    [ -d .beads ] && chmod 700 .beads
-                                    bd bootstrap --quiet
-                                    bd dolt show
-                                    bd dolt pull
-                                    bd list | tee /tmp/beads-output.txt
-                                '''
-                                def beadsOutput = sh(
-                                    script: 'cat /tmp/beads-output.txt 2>/dev/null || true',
-                                    returnStdout: true
-                                ).trim()
-                                if (beadsOutput) {
-                                    def existing = currentBuild.description ?: ''
-                                    currentBuild.description = existing + (existing ? '\n\n---\n\n' : '') + beadsOutput
-                                }
                             }
                         }
                     }

@@ -57,25 +57,25 @@ source shared/pipeline-helpers.sh
 ```
 
 Available functions:
-- **`beads_task_id_by_title <title>`** — finds a beads task ID by exact title, searching both open and in_progress
 - **`has_needs_input <repo> <issue_number>`** — returns exit 0 if the GH issue carries the `needs-input` label, exit 1 otherwise
 - **`extract_priority <labels_json>`** — extracts the first P0–P4 label from a GH labels JSON array, defaulting to `P2`
+- **`beads_task_id_by_title <title>`** — legacy migration helper; finds a beads task ID by exact title (still present during beads→GH transition)
 
-`shared/apply-needs-input.sh` encapsulates the three-step needs-input protocol (apply label, post comment, reset beads task). Usage:
-
-```bash
-shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id>" "<comment_body>"
-```
-
-Exits non-zero and logs to stderr identifying the failed step if any step fails.
-
-`shared/planner-error-exit.sh` encapsulates the two-step error exit for the planning agent (post GH comment + reset beads task to open). Usage:
+`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, optionally reset beads task). Usage:
 
 ```bash
-shared/planner-error-exit.sh "<beads_task_id>" "<repo>" "<gh_issue_number>" "<comment_body>"
+shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id_or_empty>" "<comment_body>"
 ```
 
-GH comment is best-effort (failure is logged and execution continues); beads reset is required (failure causes non-zero exit).
+Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if any step fails.
+
+`shared/planner-error-exit.sh` encapsulates the two-step error exit for the planning agent (post GH comment + optionally reset beads task to open). Usage:
+
+```bash
+shared/planner-error-exit.sh "<beads_task_id_or_empty>" "<repo>" "<gh_issue_number>" "<comment_body>"
+```
+
+Pass "" for `beads_task_id` when the epic is GH-tracked. GH comment is best-effort (failure is logged and execution continues); beads reset (when given) is required (failure causes non-zero exit).
 
 ---
 
@@ -87,23 +87,23 @@ GH comment is best-effort (failure is logged and execution continues); beads res
 
 Implementation task titles match the spec doc's `## Stage N: <title>` heading, **including the `Stage N: ` prefix**: jobs use it to find and order a Story's stages. `shared/create-stage-beads.py` creates them; never create or title them by hand. `shared/check-bead-titles.py` runs after Majordomo and fails the build if an unfinished bead is misnamed.
 
-**Stage ordering within an Epic:** determined by the beads dependency chain — each Stage N task depends on Stage N−1, so `bd ready` surfaces them in sequence.
+**Stage ordering within an Epic:** determined by the checklist order in the GH issue body — stages are ticked from top to bottom. `gh-checklist.sh first-unchecked` returns the next stage number.
 
 ---
 
 ## Jenkins Job Trigger URLs
 
-Majordomo triggers sub-agents via `shared/jenkins-trigger.sh <job-name> <beads-task-id>`. The script reads `JENKINS_USERNAME`, `JENKINS_API_KEY`, `ROOT_DOMAIN`, and `BASE_BRANCH` from the environment and POSTs to the Jenkins `buildWithParameters` endpoint:
+Majordomo triggers sub-agents via `shared/jenkins-trigger.sh <job-name> <epic-key> [<stage-num>]`. The script reads `JENKINS_USERNAME`, `JENKINS_API_KEY`, `ROOT_DOMAIN`, and `BASE_BRANCH` from the environment and POSTs to the Jenkins `buildWithParameters` endpoint:
 
 ```bash
 # Planning agent
-shared/jenkins-trigger.sh minordomo-plan "<beads_plan_id>"
+shared/jenkins-trigger.sh minordomo-plan "<epic_key>"
 
 # Worker (multi-step; runs all stages in one Jenkins run)
-shared/jenkins-trigger.sh minordomo-steps "<beads_impl_id>"
+shared/jenkins-trigger.sh minordomo-steps "<epic_key>" "<start_stage_num>"
 
 # Worker (manual single-stage)
-shared/jenkins-trigger.sh minordomo-step "<beads_impl_id>"
+shared/jenkins-trigger.sh minordomo-step "<epic_key>" "<stage_num>"
 ```
 
 ---
@@ -122,11 +122,12 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 
 - **Never merge PRs directly.** The pipeline opens PRs; humans merge them.
 - **Never force-push.** The deny list blocks this; do not attempt workarounds.
-- **One PR per epic.** Each stage is one commit on the feature branch, and the feature branch has a single PR to the base branch. The Jenkins job (`shared/publish-stage.sh`), not the worker, folds the stage into one commit, pushes it, opens the draft PR after the first stage, and closes the Stage bead. Majordomo Step 9 removes the planning docs and marks the PR ready once all stages are done. Work from a failed stage is saved to a `partial/<task-id>-<sha>` branch.
+- **One PR per epic.** Each stage is one commit on the feature branch, and the feature branch has a single PR to the base branch. The Jenkins job (`shared/publish-stage.sh`), not the worker, folds the stage into one commit, pushes it, opens the draft PR after the first stage, and ticks the stage's checklist item. Majordomo Step 9 removes the planning docs and marks the PR ready once all stages are done. Work from a failed stage is saved to a `partial/<epic-key>-<stage>-<sha>` branch.
 - Spec docs land on feature branches only via merged PRs from planning agent task branches.
 - **Keep `shared/check-work-needed.py` in sync with Majordomo's steps.** It runs before Majordomo and skips launching Claude when no step has anything to do. A new or changed step that isn't reflected there may never run.
 - **Put deterministic commands in shared scripts, not inline in `system-prompt.md`.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps system prompts readable and commands testable.
-- **Agents must never close their own beads task.** Workers also never push: they commit locally and leave the task `in_progress`, and `shared/publish-stage.sh` pushes the commit and closes the bead. Closing it earlier would let the next stage start without this one. Plan beads are closed by Majordomo Step 6 after the plan PR merges. `shared/pre-bash-guard.sh` checks for `bd close` when `AGENT_ROLE` is `worker` or `planning`, and for `git push` when it is `worker`.
+- **New GH calls must use `gh api` REST endpoints**, not `gh issue`, `gh pr`, or GraphQL — those are blocked in Claude cloud sessions. Existing scripts that already use `gh issue`/`gh pr` are not being migrated until a dedicated epic; only net-new GH operations use `gh api`.
+- **Workers never close their own stage or push.** Workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` checks for `bd close` when `AGENT_ROLE` is `worker` or `planning`, and for `git push` when it is `worker`.
 
 ---
 

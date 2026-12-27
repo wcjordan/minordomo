@@ -1,37 +1,33 @@
 #!/usr/bin/env bash
-# Encapsulates the 3-step error exit sequence for worker agents (non-needs-input path):
-# 1. Get GH issue number via get-story-key.sh (best-effort)
-# 2. Post GH comment via post-gh-issue-comment.sh (best-effort; skipped if step 1 failed)
-# 3. Reset beads task to open via beads-write.sh (required; failure exits non-zero)
-# Usage: worker-error-exit.sh <beads_task_id> <repo> <comment_body>
+# Encapsulates the error exit sequence for worker agents (non-needs-input path):
+# 1. Apply the needs-input label to the GH issue (best-effort)
+# 2. Post GH comment (best-effort)
+# 3. Release the stage claim (best-effort; lets the sweep retry after 12h)
+# Usage: worker-error-exit.sh <repo> <issue_number> <comment_body>
 
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then
-    echo "Usage: worker-error-exit.sh <beads_task_id> <repo> <comment_body>" >&2
+    echo "Usage: worker-error-exit.sh <repo> <issue_number> <comment_body>" >&2
     exit 2
 fi
 
-beads_task_id="$1"
-repo="$2"
+repo="$1"
+issue_number="$2"
 comment_body="$3"
 
-SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Look up gh-claim-stage.sh via PATH first (allows test mocking), fall back to SCRIPT_DIR.
+GH_CLAIM_STAGE=$(command -v gh-claim-stage.sh 2>/dev/null || echo "${SCRIPT_DIR}/gh-claim-stage.sh")
 
-# Step 1: Get GH issue number (best-effort; stderr from get-story-key.sh passes through)
-GH_ISSUE_NUMBER=""
-if STORY_OUTPUT=$("${SCRIPT_DIR}/get-story-key.sh" "$beads_task_id" "$repo"); then
-    GH_ISSUE_NUMBER=$(echo "$STORY_OUTPUT" | sed -n '2p')
-else
-    echo "ERROR: get-story-key.sh failed for task ${beads_task_id}; skipping GH comment" >&2
-fi
+# Step 1: Apply needs-input label (best-effort)
+gh issue edit "${issue_number}" --repo "wcjordan/${repo}" --add-label needs-input \
+    || echo "ERROR: Failed to apply needs-input label to issue ${issue_number}" >&2
 
-# Step 2: Post GH comment with needs-input label (best-effort; skipped if GH issue number unavailable)
-if [ -n "$GH_ISSUE_NUMBER" ]; then
-    "${SCRIPT_DIR}/post-gh-issue-comment.sh" "$GH_ISSUE_NUMBER" "$repo" "$comment_body" \
-        || echo "ERROR: Failed to post GH comment to issue ${GH_ISSUE_NUMBER}" >&2
-fi
+# Step 2: Post GH comment (best-effort)
+gh issue comment "${issue_number}" --repo "wcjordan/${repo}" --body "${comment_body}" \
+    || echo "ERROR: Failed to post comment to issue ${issue_number}" >&2
 
-# Step 3: Reset beads task (required)
-"${SCRIPT_DIR}/beads-write.sh" update "$beads_task_id" --status open \
-    || { echo "ERROR: Failed to reset beads task ${beads_task_id} to open" >&2; exit 1; }
+# Step 3: Release stage claim (best-effort; sweep will retry after 12h if this fails)
+"${GH_CLAIM_STAGE}" release "${repo}" "${issue_number}" \
+    || echo "ERROR: Failed to release stage claim for issue ${issue_number}" >&2

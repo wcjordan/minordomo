@@ -4,8 +4,8 @@
 Mirrors the condition under which each step of majordomo/system-prompt.md acts:
 
   Step 3   a GH issue has not been ingested yet
-  Step 5   an open Plan bead can be launched
-  Step 6   an in_progress Plan bead's PR has been merged
+  Step 5   a state:planning issue can be launched
+  Step 6   a state:plan-awaiting-review issue's plan PR has been merged
   Step 8   an implementation task can be launched
   Step 9   a Story's stages are all closed and its PR is missing or not finalized
   Step 10  a Story's stages are all closed and its PR has been merged
@@ -20,7 +20,6 @@ Writes a JSON object to stdout on both paths.
 import json
 import subprocess
 import sys
-from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -41,38 +40,6 @@ def run_json(*cmd):
     return json.loads(run(*cmd))
 
 
-@lru_cache(maxsize=None)
-def story_info(task_id):
-    """Return (epic_key, issue_number, repo) for a bead."""
-    epic_key, issue_number, repo = run(SHARED / "get-story-key.sh", task_id).split()
-    return epic_key, issue_number, repo
-
-
-@lru_cache(maxsize=None)
-def needs_input(repo, issue_number):
-    issue = run_json("gh", "issue", "view", issue_number, "--repo", f"wcjordan/{repo}", "--json", "labels")
-    return any(label.get("name") == "needs-input" for label in issue.get("labels", []))
-
-
-def awaiting_input(task):
-    _, issue_number, repo = story_info(task["id"])
-    return needs_input(repo, issue_number)
-
-
-def stage_children(story_id, *flags):
-    children = run_json("bd", "list", "--parent", story_id, *flags, "--json")
-    return [t for t in children if t.get("title", "").startswith("Stage")]
-
-
-def plan_pr_merged(task):
-    epic_key, _, repo = story_info(task["id"])
-    proc = subprocess.run([str(SHARED / "check-pr-merged.sh"), repo, epic_key, task["id"]],
-                          capture_output=True, text=True, timeout=120)
-    # The script exits 1 both for "not merged" and when gh fails; only the latter writes to stderr.
-    if proc.returncode != 0 and proc.stderr.strip():
-        raise RuntimeError(f"check-pr-merged.sh {task['id']}: {proc.stderr.strip()[:300]}")
-    return proc.returncode == 0
-
 
 def check_issues(config):
     for project in config["projects"]:
@@ -80,40 +47,42 @@ def check_issues(config):
             yield f"new issue {project['repo']}#{issue['number']}"
 
 
+def epics_with_label(config, label):
+    """Yield (repo, epic) for each open epic carrying a pipeline label."""
+    for project in config["projects"]:
+        for epic in run_json(SHARED / "gh-list-epics.sh", project["repo"], label):
+            yield project["repo"], epic
+
+
+def check_planning_work(config):
+    impl_epics = run_json(SHARED / "gh-list-impl-ready.sh")
+    best_impl_priority = min((e.get("priority", 4) for e in impl_epics), default=4)
+    for repo, epic in epics_with_label(config, "state:planning"):
+        if not epic["needs_input"] and best_impl_priority >= epic["priority"]:
+            yield f"{repo}#{epic['number']} is ready for planning"
+
+
 def check_ready_tasks(_config):
-    """Steps 5 and 8, which share the list of ready implementation tasks."""
-    impl_tasks = run_json(SHARED / "list-impl-tasks-ready.sh")
-
-    plans = [t for t in run_json(SHARED / "list-plan-beads.sh") if not awaiting_input(t)]
-    if plans:
-        # Step 5's priority guard: planning is deferred while better implementation work is ready.
-        plan = min(plans, key=lambda t: t.get("priority", 4))
-        if min((t.get("priority", 4) for t in impl_tasks), default=4) >= plan.get("priority", 4):
-            yield f"plan {plan['id']} can be launched"
-
-    for task in impl_tasks:
-        if not awaiting_input(task) and not stage_children(task["parent"], "--status=in_progress"):
-            yield f"stage {task['id']} can be launched"
+    """Step 8: implementation tasks ready to launch."""
+    impl_epics = run_json(SHARED / "gh-list-impl-ready.sh")
+    for epic in impl_epics:
+        yield f"{epic['repo']}#{epic['issue_number']} (stage {epic['start_stage_num']}) can be launched"
 
 
-def check_merged_plans(_config):
-    for task in run_json(SHARED / "list-plan-beads.sh", "--status=in_progress"):
-        if plan_pr_merged(task):
-            yield f"plan PR for {task['id']} merged"
+def check_merged_plans(config):
+    for repo, epic in epics_with_label(config, "state:plan-awaiting-review"):
+        if run(SHARED / "plan-pr-state.sh", repo, epic["epic_key"]).strip() == "merged":
+            yield f"plan PR for {repo}#{epic['number']} merged"
 
 
 def check_stories(config):
     base_branch = config.get("base_branch", "main")
-    for story in run_json(SHARED / "list-story-beads.sh"):
-        stages = stage_children(story["id"], "--all")
-        if not stages or any(t.get("status") != "closed" for t in stages):
-            continue
-        epic_key, _, repo = story_info(story["id"])
-        state = run_json(SHARED / "epic-pr-state.sh", repo, base_branch, epic_key)["state"]
+    for repo, epic in epics_with_label(config, "state:awaiting-final-review"):
+        state = run_json(SHARED / "epic-pr-state.sh", repo, base_branch, epic["epic_key"])["state"]
         if state in ("none", "in_progress"):
-            yield f"story {story['id']} is complete and its PR needs finalizing"
+            yield f"{repo}#{epic['number']} is complete and its PR needs finalizing"
         elif state == "merged":
-            yield f"story {story['id']} has a merged PR"
+            yield f"{repo}#{epic['number']} has a merged PR"
 
 
 def main():
@@ -121,7 +90,7 @@ def main():
     try:
         with open(SHARED / "config.yaml") as f:
             config = yaml.safe_load(f)
-        for check in (check_issues, check_ready_tasks, check_merged_plans, check_stories):
+        for check in (check_issues, check_planning_work, check_ready_tasks, check_merged_plans, check_stories):
             try:
                 reasons.extend(check(config))
             except Exception as e:

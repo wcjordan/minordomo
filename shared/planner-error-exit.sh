@@ -4,6 +4,7 @@
 # 2. Reset the beads task status back to open (required — failure causes non-zero exit)
 # Usage: planner-error-exit.sh <beads_task_id> <repo> <gh_issue_number> <comment_body>
 # Pass "" for gh_issue_number to skip the GH comment step.
+# Pass "" for beads_task_id if the epic is tracked in GitHub; the beads reset is skipped.
 
 set -euo pipefail
 
@@ -24,5 +25,7 @@ if [ -n "${gh_issue_number}" ]; then
         || { echo "Failed to post GH comment to issue ${gh_issue_number}" >&2; }
 fi
 
-"${SCRIPT_DIR}/beads-write.sh" update "${beads_task_id}" --status open \
-    || { echo "Failed to reset beads task ${beads_task_id} to open" >&2; exit 1; }
+if [ -n "${beads_task_id}" ]; then
+    "${SCRIPT_DIR}/beads-write.sh" update "${beads_task_id}" --status open \
+        || { echo "Failed to reset beads task ${beads_task_id} to open" >&2; exit 1; }
+fi

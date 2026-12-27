@@ -158,3 +158,25 @@ MOCKEOF
     [ -f "$COMMENT_CALLED" ]
     [ -f "$BEADS_RESET_CALLED" ]
 }
+
+@test "empty beads_task_id: succeeds without calling bd" {
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$MOCKS/bd"
+    run "$SCRIPT" myrepo 42 "" "Please clarify X"
+    [ "$status" -eq 0 ]
+}
+
+@test "claim release is called with 'release' action" {
+    args_file="$BATS_TEST_TMPDIR/claim-args"
+    cat > "$MOCKS/gh-claim-stage.sh" << MOCKEOF
+#!/usr/bin/env bash
+echo "\$*" > "$args_file"
+exit 0
+MOCKEOF
+    chmod +x "$MOCKS/gh-claim-stage.sh"
+
+    run "$SCRIPT" myrepo 42 "" "Please clarify X"
+    [ "$status" -eq 0 ]
+    [ -f "$args_file" ]
+    result=$(cat "$args_file")
+    [[ "$result" == "release myrepo 42" ]]
+}
