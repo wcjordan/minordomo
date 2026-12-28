@@ -41,6 +41,12 @@ if [[ -z "${BEADS_TASK_ID:-}" ]]; then
     # The last segment after '-' is the numeric issue number; repo is a known prefix.
     # An epic migrated from beads keeps its Story bead ID (e.g. minordomo-ofr) as its key, so its
     # issue number is looked up by the epic-key label below.
+    if [[ -z "${EPIC_KEY:-}" ]]; then
+        echo "ERROR: EPIC_KEY is not set. Either the job was started without it, or this is the first run since" \
+            "the Jenkinsfile's parameters changed: Jenkins drops parameters it does not know yet, and only learns" \
+            "them from this run. Trigger the job again with EPIC_KEY and the stage number." >&2
+        exit 1
+    fi
     epic_without_issue="${EPIC_KEY%-*}"
     REPO=$(python3 -c "
 import sys, yaml
