@@ -4,6 +4,8 @@ Plan for replacing the fire-and-forget `claude -p` invocation in minordomo-step 
 
 Delivered as two independent stories, each merged to main separately.
 
+> **Status:** Story 1 is implemented; Story 2 is not (#340). The implementation differs from this plan in three ways: `shared/run-claude.sh` provides the TTY with `script(1)` rather than tmux, the Stop hook ends the session after Claude's first completed turn instead of replying "Confirmed, please proceed.", and `INTERACTIVE_MODE` defaults to `true` for `minordomo-step`.
+
 ---
 
 ## Motivation

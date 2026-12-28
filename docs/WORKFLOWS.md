@@ -88,7 +88,7 @@ The Majordomo job runs every 30 minutes, but only launches Claude when there is 
 | A GH issue has not been ingested | 3 |
 | A `state:planning` issue can be launched (no `needs-input`, not deferred by the priority guard) | 5 |
 | A `state:plan-awaiting-review` issue's plan PR was merged | 6 |
-| A `state:implementing` issue has an unchecked stage and no `stage-in-progress` claim | 8 |
+| A `state:implementing` issue has an unchecked stage, no `stage-in-progress` claim and no `needs-input` | 8 |
 | A `state:awaiting-final-review` issue's PR is missing or not finalized | 9 |
 | A `state:awaiting-final-review` issue's PR was merged | 10 |
 
@@ -98,7 +98,7 @@ Work that is waiting on a human (a PR to review, a `needs-input` label) does not
 
 ## Prioritization (Step 8)
 
-**Selecting a worker target (Step 8):** `shared/gh-list-impl-ready.sh` surfaces all `state:implementing` epics with an unchecked stage and no `stage-in-progress` claim. Majordomo ranks them:
+**Selecting a worker target (Step 8):** `shared/gh-list-impl-ready.sh` surfaces all `state:implementing` epics with an unchecked stage, no `stage-in-progress` claim and no `needs-input` label. Majordomo ranks them:
 1. Epics with at least one stage already ticked in the checklist (continuity)
 2. Epic priority label: `P0` > `P1` > `P2` > `P3` > `P4`; an unlabelled epic counts as `P2`
 3. Issue number (ascending) as a tiebreaker
