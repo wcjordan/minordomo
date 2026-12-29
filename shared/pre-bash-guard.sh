@@ -108,15 +108,6 @@ if matches '\beval\s+.*\$'; then
     block "dynamic eval not allowed"
 fi
 
-# Block bd close / beads-write.sh close in worker and planning contexts.
-# Stage beads are closed by publish-stage.sh (run by the Jenkins job); Plan beads by Majordomo.
-if [[ "${AGENT_ROLE:-}" == "worker" || "${AGENT_ROLE:-}" == "planning" ]]; then
-    if matches '(^|[;&|[:space:]])bd[[:space:]]+close([[:space:]]|$)' || \
-       matches '[^ ]*beads-write\.sh[[:space:]]+close([[:space:]]|$)'; then
-        block "bd close not allowed in worker/planning context; the pipeline closes beads tasks."
-    fi
-fi
-
 # Workers commit locally; publish-stage.sh folds the stage into one commit and pushes it.
 if [[ "${AGENT_ROLE:-}" == "worker" ]]; then
     if matches '(^|[;&|[:space:]])git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?push([[:space:]]|$)'; then

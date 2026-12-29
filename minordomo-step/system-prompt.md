@@ -145,7 +145,7 @@ If at any point you hit an unresolvable blocker (missing context, contradictory 
 
 2. **Apply the `needs-input` label, post a comment, and release the stage claim** (`GH_ISSUE_NUMBER` is exported by `setup-workspace.sh`):
    ```bash
-   "$SHARED/apply-needs-input.sh" "$REPO" "$GH_ISSUE_NUMBER" "" "<clear explanation of what is blocking progress and what human input is required>"
+   "$SHARED/apply-needs-input.sh" "$REPO" "$GH_ISSUE_NUMBER" "<clear explanation of what is blocking progress and what human input is required>"
    ```
 
 3. Emit the run log with `status: "failure"` and a clear `errors` entry describing the blocker.

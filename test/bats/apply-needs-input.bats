@@ -21,17 +21,10 @@ setup() {
 exit 0
 EOF
     chmod +x "$MOCKS/gh"
-
-    # Default bd mock: succeeds for all calls (used by beads-write.sh)
-    cat > "$MOCKS/bd" << 'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-    chmod +x "$MOCKS/bd"
 }
 
-@test "happy path: all three steps succeed" {
-    run "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
+@test "happy path: all steps succeed" {
+    run "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -eq 0 ]
     grep -qF "Human input requested: https://github.com/wcjordan/myrepo/issues/42" \
         "$DISCORD_STUB_OUT"
@@ -47,7 +40,7 @@ exit 0
 EOF
     chmod +x "$MOCKS/gh"
 
-    run "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
+    run "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -ne 0 ]
     echo "$output" | grep -qi "label"
 }
@@ -62,27 +55,12 @@ exit 0
 EOF
     chmod +x "$MOCKS/gh"
 
-    run "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
+    run "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -ne 0 ]
     echo "$output" | grep -qi "comment"
 }
 
-@test "failure on beads reset step: bd update fails -> exits non-zero" {
-    cat > "$MOCKS/bd" << 'EOF'
-#!/usr/bin/env bash
-if [ "$1" = "update" ]; then
-    exit 1
-fi
-exit 0
-EOF
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
-    [ "$status" -ne 0 ]
-    echo "$output" | grep -qi "beads"
-}
-
-@test "missing argument: exits non-zero without calling gh or bd" {
+@test "wrong argument count: exits non-zero without calling gh (two args)" {
     cat > "$MOCKS/gh" << 'EOF'
 #!/usr/bin/env bash
 touch "$BATS_TEST_TMPDIR/gh-was-called"
@@ -90,23 +68,28 @@ exit 0
 EOF
     chmod +x "$MOCKS/gh"
 
-    cat > "$MOCKS/bd" << 'EOF'
-#!/usr/bin/env bash
-touch "$BATS_TEST_TMPDIR/bd-was-called"
-exit 0
-EOF
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT" myrepo 42 beads-123
+    run "$SCRIPT" myrepo 42
     [ "$status" -ne 0 ]
     [ ! -f "$BATS_TEST_TMPDIR/gh-was-called" ]
-    [ ! -f "$BATS_TEST_TMPDIR/bd-was-called" ]
 }
 
-@test "sends Discord notification when DISCORD_WEBHOOK_URL is set and all three steps succeed" {
+@test "wrong argument count: exits non-zero with old four-arg signature" {
+    cat > "$MOCKS/gh" << 'EOF'
+#!/usr/bin/env bash
+touch "$BATS_TEST_TMPDIR/gh-was-called"
+exit 0
+EOF
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT" myrepo 42 "" "Please clarify X"
+    [ "$status" -ne 0 ]
+    [ ! -f "$BATS_TEST_TMPDIR/gh-was-called" ]
+}
+
+@test "sends Discord notification when DISCORD_WEBHOOK_URL is set and all steps succeed" {
     run env DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/test-token" \
         DISCORD_SEND_SCRIPT="$DISCORD_SEND_STUB" \
-        "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
+        "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -eq 0 ]
     grep -qF "Human input requested: https://github.com/wcjordan/myrepo/issues/42" "$DISCORD_STUB_OUT"
 }
@@ -114,7 +97,7 @@ EOF
 @test "does not fail when DISCORD_WEBHOOK_URL is unset" {
     run env -u DISCORD_WEBHOOK_URL \
         DISCORD_SEND_SCRIPT="$DISCORD_SEND_STUB" \
-        "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
+        "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -eq 0 ]
 }
 
@@ -127,7 +110,6 @@ EOF
 
     LABEL_CALLED="$BATS_TEST_TMPDIR/label-called"
     COMMENT_CALLED="$BATS_TEST_TMPDIR/comment-called"
-    BEADS_RESET_CALLED="$BATS_TEST_TMPDIR/beads-reset-called"
 
     cat > "$MOCKS/gh" << MOCKEOF
 #!/usr/bin/env bash
@@ -141,28 +123,12 @@ exit 0
 MOCKEOF
     chmod +x "$MOCKS/gh"
 
-    cat > "$MOCKS/bd" << MOCKEOF
-#!/usr/bin/env bash
-if [ "\$1" = "update" ]; then
-    touch "$BEADS_RESET_CALLED"
-fi
-exit 0
-MOCKEOF
-    chmod +x "$MOCKS/bd"
-
     run env DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/test-token" \
         DISCORD_SEND_SCRIPT="$FAILING_DISCORD_STUB" \
-        "$SCRIPT" myrepo 42 beads-123 "Please clarify X"
+        "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -eq 0 ]
     [ -f "$LABEL_CALLED" ]
     [ -f "$COMMENT_CALLED" ]
-    [ -f "$BEADS_RESET_CALLED" ]
-}
-
-@test "empty beads_task_id: succeeds without calling bd" {
-    printf '#!/usr/bin/env bash\nexit 1\n' > "$MOCKS/bd"
-    run "$SCRIPT" myrepo 42 "" "Please clarify X"
-    [ "$status" -eq 0 ]
 }
 
 @test "claim release is called with 'release' action" {
@@ -174,7 +140,7 @@ exit 0
 MOCKEOF
     chmod +x "$MOCKS/gh-claim-stage.sh"
 
-    run "$SCRIPT" myrepo 42 "" "Please clarify X"
+    run "$SCRIPT" myrepo 42 "Please clarify X"
     [ "$status" -eq 0 ]
     [ -f "$args_file" ]
     result=$(cat "$args_file")

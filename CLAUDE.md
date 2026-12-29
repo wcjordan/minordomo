@@ -71,15 +71,14 @@ source shared/pipeline-helpers.sh
 Available functions:
 - **`has_needs_input <repo> <issue_number>`** — returns exit 0 if the GH issue carries the `needs-input` label, exit 1 otherwise
 - **`extract_priority <labels_json>`** — extracts the first P0–P4 label from a GH labels JSON array, defaulting to `P2`
-- **`beads_task_id_by_title <title>`** — legacy migration helper; finds a beads task ID by exact title (still present during beads→GH transition)
 
-`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, optionally reset beads task, release the `stage-in-progress` claim, send a Discord message). Usage:
+`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, release the `stage-in-progress` claim, send a Discord message). Usage:
 
 ```bash
-shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id_or_empty>" "<comment_body>"
+shared/apply-needs-input.sh "<repo>" "<issue_number>" "<comment_body>"
 ```
 
-Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if the label, comment or beads reset fails; releasing the claim and the Discord message are best-effort.
+Exits non-zero and logs to stderr identifying the failed step if the label or comment fails; releasing the claim and the Discord message are best-effort.
 
 `shared/worker-error-exit.sh` is the worker's equivalent: it applies `needs-input`, posts a GH comment and releases the stage claim, all best-effort. Usage:
 
