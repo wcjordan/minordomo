@@ -8,7 +8,6 @@ def agentPromptPath = '../minordomo-step/system-prompt.md'
 properties([parameters([
     string(name: 'EPIC_KEY', description: 'Epic key for this pipeline run', trim: true),
     string(name: 'STAGE_NUM', description: 'Stage number to run (single-stage job)', trim: true),
-    string(name: 'BEADS_TASK_ID', description: 'Beads task ID for this pipeline run (legacy; superseded by EPIC_KEY)', trim: true),
     booleanParam(name: 'INTERACTIVE_MODE', defaultValue: true, description: 'Run worker interactively')
 ])])
 
@@ -55,7 +54,7 @@ timestamps {
                                                 export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
                                                 export START_STAGE_NUM="${params.STAGE_NUM ?: ''}"
 
-                                                source shared/bootstrap.sh worker
+                                                source shared/bootstrap.sh
 
                                                 STAGE_BASE_SHA=\$(git rev-parse HEAD)
                                                 CLAUDE_EXIT=0
@@ -84,7 +83,7 @@ timestamps {
                                                 export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
                                                 export START_STAGE_NUM="${params.STAGE_NUM ?: ''}"
 
-                                                source shared/bootstrap.sh worker
+                                                source shared/bootstrap.sh
 
                                                 STAGE_BASE_SHA=\$(git rev-parse HEAD)
                                                 CLAUDE_EXIT=0

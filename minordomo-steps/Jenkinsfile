@@ -54,7 +54,7 @@ timestamps {
 
                                         # Bootstrap: clone repo, check out the feature branch.
                                         # Sets REPO, EPIC_KEY, FEATURE_BRANCH, SHARED, GH_ISSUE_NUMBER, STAGE_NUM.
-                                        source shared/bootstrap.sh worker
+                                        source shared/bootstrap.sh
 
                                         # We are now inside \${REPO}/. SHARED is an absolute path.
 
