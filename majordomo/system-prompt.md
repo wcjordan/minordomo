@@ -68,7 +68,7 @@ For each project in config:
    ```bash
    shared/list-new-issues.sh <repo>
    ```
-   The script ensures pipeline labels exist on the repo, then returns open issues whose author is in `allowed_gh_users`, leaving out issues labelled `backlog`, `skip`, `pipeline-ingested` or `beads-ingested` (idempotency gate). Do not label any issue it leaves out.
+   The script ensures pipeline labels exist on the repo, then returns open issues whose author is in `allowed_gh_users`, leaving out issues labelled `backlog`, `skip`, or `pipeline-ingested` (idempotency gate). Do not label any issue it leaves out.
 2. If the script fails, log a per-repo error and continue to the next project.
 3. For each entry in `issues`:
    a. Apply `pipeline-ingested` label:
@@ -111,10 +111,9 @@ Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stages ar
 
 ### Step 5: Evaluate Planning Tasks
 
-Launch at most one planning agent per Majordomo run. Before this run started, the Jenkinsfile moved
-any epics still tracked in beads to GitHub issues (`shared/migrate-beads-epics.py`) and requeued
-planning sessions that ended without a plan PR (`shared/requeue-planning.sh`), so this step only
-reads GitHub issues.
+Launch at most one planning agent per Majordomo run. Before this run started, the Jenkinsfile
+requeued planning sessions that ended without a plan PR (`shared/requeue-planning.sh`), so this step
+only reads GitHub issues.
 
 1. **List planning issues.** For each project in config:
    ```bash

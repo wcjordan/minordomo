@@ -7,8 +7,8 @@ Mirrors the condition under which each step of majordomo/system-prompt.md acts:
   Step 5   a state:planning issue can be launched
   Step 6   a state:plan-awaiting-review issue's plan PR has been merged
   Step 8   an implementation task can be launched
-  Step 9   a Story's stages are all closed and its PR is missing or not finalized
-  Step 10  a Story's stages are all closed and its PR has been merged
+  Step 9   an epic's stages are all closed and its PR is missing or not finalized
+  Step 10  an epic's stages are all closed and its PR has been merged
 
 Keep this in sync when adding or changing a Majordomo step.
 
@@ -75,7 +75,7 @@ def check_merged_plans(config):
             yield f"plan PR for {repo}#{epic['number']} merged"
 
 
-def check_stories(config):
+def check_epics(config):
     base_branch = config.get("base_branch", "main")
     for repo, epic in epics_with_label(config, "state:awaiting-final-review"):
         state = run_json(SHARED / "epic-pr-state.sh", repo, base_branch, epic["epic_key"])["state"]
@@ -90,7 +90,7 @@ def main():
     try:
         with open(SHARED / "config.yaml") as f:
             config = yaml.safe_load(f)
-        for check in (check_issues, check_planning_work, check_ready_tasks, check_merged_plans, check_stories):
+        for check in (check_issues, check_planning_work, check_ready_tasks, check_merged_plans, check_epics):
             try:
                 reasons.extend(check(config))
             except Exception as e:

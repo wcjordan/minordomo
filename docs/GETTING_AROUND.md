@@ -92,18 +92,11 @@ minordomo/
 │   ├── notify-pr-discord.js — Sends Discord message for each PR URL found in run log; always exits 0
 │   ├── discord-send.js     — Sends a single Discord message
 │   │
-│   │   # Legacy beads support, kept until all epics are tracked in GitHub
-│   ├── migrate-beads-epics.py — Migrates epics still in beads to GH issue tracking; run before Majordomo
+│   │   # Legacy beads support, kept until this epic is merged
 │   ├── beads-write.sh      — Wraps a `bd` write with a Dolt pull and push
 │   ├── get-story-key.sh    — Looks up the epic key, issue and repo of a bead
-│   ├── list-story-beads.sh — Lists open Story beads; used by the migration
 │   ├── check-pr-merged.sh  — Checks for a bead's merged PR; used by the sweep
-│   ├── check-stage-pushed.sh — Checks whether a stage's commit is on the feature branch; used by the sweep
-│   ├── create-stage-beads.py — No longer called; replaced by create-stage-checklist.py
-│   ├── check-bead-titles.py — No longer called
-│   ├── list-impl-tasks-ready.sh — No longer called; replaced by gh-list-impl-ready.sh
-│   ├── list-plan-beads.sh  — No longer called
-│   └── list-story-stage-tasks.sh — No longer called
+│   └── check-stage-pushed.sh — Checks whether a stage's commit is on the feature branch; used by the sweep
 ├── test/
 │   ├── bats/               — Bats unit tests for shared shell scripts
 │   ├── fixtures/           — Test fixture data

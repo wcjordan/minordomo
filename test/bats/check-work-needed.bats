@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests for shared/check-work-needed.py. Each fixture is a file the bd/gh stubs read, so a test
+# Tests for shared/check-work-needed.py. Each fixture is a file the gh stubs read, so a test
 # only writes the state it cares about; the default state is "nothing to do".
 
 setup() {
@@ -14,14 +14,6 @@ setup() {
     for f in merged planning_issues plan_awaiting_review; do : > "$S/$f"; done
     echo '[]' > "$S/epic_prs"
 
-    cat > "$BATS_TEST_TMPDIR/mocks/bd" <<'MOCK'
-#!/usr/bin/env bash
-case "$*" in
-    "list --status=in_progress --json") echo '[]' ;;
-    "list --json") echo '[]' ;;
-    *) echo "mock bd: unhandled: $*" >&2; exit 1 ;;
-esac
-MOCK
     cat > "$BATS_TEST_TMPDIR/mocks/gh" <<'MOCK'
 #!/usr/bin/env bash
 [ -f "$S/gh_down" ] && { echo "HTTP 502" >&2; exit 1; }
