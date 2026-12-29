@@ -112,7 +112,7 @@ environment {
 }
 ```
 
-Jenkins fails the build if a bound credential doesn't exist, so create the credentials (Step 2) first. Don't add them to the `Beads Status` stage.
+Jenkins fails the build if a bound credential doesn't exist, so create the credentials (Step 2) first.
 
 ---
 
