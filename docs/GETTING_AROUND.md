@@ -30,7 +30,7 @@ minordomo/
 │   ├── config.yaml         — Central config: planning mode, allowed users, projects, schedule, usage limits
 │   │
 │   │   # Agent setup and safety
-│   ├── bootstrap.sh        — Runs the three setup scripts below for planning and worker containers
+│   ├── bootstrap.sh        — Runs the three setup scripts below for worker containers
 │   ├── setup-env.sh        — Derives runtime env vars from Jenkins credentials
 │   ├── setup-claude.sh     — Deploys agent settings and hooks
 │   ├── setup-workspace.sh  — Clones repo, checks out feature/task branches
@@ -41,7 +41,7 @@ minordomo/
 │   ├── generate-safety-rules.sh — Regenerates agent-settings.json's deny list and pre-bash-guard.sh from safety-rules.yaml
 │   │
 │   │   # Launching and running agents
-│   ├── agent-pipeline.Jenkinsfile — Pipeline shared by minordomo-plan and minordomo-step
+│   ├── agent-pipeline.Jenkinsfile — Pipeline for minordomo-step (worker agent job)
 │   ├── jenkins-trigger.sh  — Triggers a Jenkins job for an epic
 │   ├── claude-trigger.sh   — Starts a cloud planning session through a repo's routine
 │   ├── run-claude.sh       — Runs Claude interactively in a PTY, for minordomo-step
@@ -137,7 +137,7 @@ The pipeline is fully operational. Key capabilities:
 | Idle skip | Majordomo only launches Claude when a GH issue or PR needs action |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when a Jenkins job opens a PR or marks one ready for review, or when an agent needs input; `discord-webhook-url` Jenkins credential required |
-| Cloud planning agent | Majordomo can start a Claude Code cloud session instead of a Jenkins job; controlled by `planning_mode` in `shared/config.yaml` |
+| Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |
 | Stale task sweep | Every 4 hours, releases stage claims more than 12 hours old, left behind by Jenkins crashes |
 | Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 

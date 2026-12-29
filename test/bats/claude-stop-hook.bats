@@ -121,7 +121,7 @@ STUB
 @test "successful run log JSON in last message: exits 0" {
     node -e "
 const fs = require('fs');
-const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',beads_task_id:'minordomo-123.1',status:'success',steps:[],errors:[]};
+const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',status:'success',steps:[],errors:[]};
 const lines = [
   JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text:'Do the task'}]}}),
   JSON.stringify({type:'assistant',message:{role:'assistant',content:[{type:'text',text:JSON.stringify(runLog)}]}})
@@ -135,7 +135,7 @@ fs.writeFileSync('$TRANSCRIPT', lines.join('\n') + '\n');
 @test "failed run log JSON in last message: exits 0" {
     node -e "
 const fs = require('fs');
-const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',beads_task_id:'minordomo-123.1',status:'failure',steps:[],errors:['something broke']};
+const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',status:'failure',steps:[],errors:['something broke']};
 const lines = [
   JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text:'Do the task'}]}}),
   JSON.stringify({type:'assistant',message:{role:'assistant',content:[{type:'text',text:JSON.stringify(runLog)}]}})

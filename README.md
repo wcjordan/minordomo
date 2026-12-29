@@ -10,7 +10,7 @@ See [`docs/GETTING_AROUND.md`](docs/GETTING_AROUND.md) for repo structure and st
 
 ```
 GitHub Issues → Majordomo (Jenkins cron)
-                    ├── Planning Agent (Claude Code cloud session or Jenkins job)
+                    ├── Planning Agent (Claude Code cloud session)
                     └── Worker Agent   (Jenkins job)
 ```
 
@@ -74,7 +74,6 @@ docker push ${GAR_REPO}/minordomo-image:latest
 |---|---|---|
 | `majordomo` | `majordomo/Jenkinsfile` | Cron, every 30 minutes (`main` branch only) |
 | `majordomo-build-runner` | `minordomo-container-builder/Jenkinsfile` | Weekly cron (Sundays ~2 AM); manual as needed |
-| `minordomo-plan` | `minordomo-plan/Jenkinsfile` | Triggered by Majordomo when `planning_mode` is `jenkins` |
 | `minordomo-steps` | `minordomo-steps/Jenkinsfile` | Triggered by Majordomo |
 | `minordomo-step` | `minordomo-step/Jenkinsfile` | Manual; runs a single stage, interactively by default |
 | `minordomo-sweep` | `minordomo-sweep/Jenkinsfile` | Cron, every 4 hours |
@@ -91,7 +90,7 @@ For each Jenkins pipeline:
 
 ### 4. Create the Claude Code Routines
 
-The planning agent (with `planning_mode: claude`) and the Librarian run as Claude Code cloud sessions. See [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md) and [`docs/setup/librarian-scheduled-task-setup.md`](docs/setup/librarian-scheduled-task-setup.md).
+The planning agent and the Librarian run as Claude Code cloud sessions. See [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md) and [`docs/setup/librarian-scheduled-task-setup.md`](docs/setup/librarian-scheduled-task-setup.md).
 
 ---
 
@@ -100,8 +99,6 @@ The planning agent (with `planning_mode: claude`) and the Librarian run as Claud
 `shared/config.yaml` is the central config file read on every Majordomo run.
 
 ```yaml
-planning_mode: claude    # "claude" (cloud session) or "jenkins" (default if unset)
-
 allowed_gh_users:        # GitHub users whose issues Majordomo will process
   - wcjordan
   - jenkins-flipperkid
@@ -121,7 +118,7 @@ usage:                   # skip runs at or above this weekly Claude usage (share
   weekly_threshold_pct: 85
 ```
 
-To add a new repo: add an entry to `projects`. If `planning_mode` is `claude`, first create its routine and credentials as described in [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md).
+To add a new repo: add an entry to `projects`, then create its routine and credentials as described in [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md).
 
 ---
 

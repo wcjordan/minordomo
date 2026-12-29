@@ -16,7 +16,7 @@ Majordomo polls GitHub Issues on a schedule and labels each new Issue whose auth
 
 ### Planning Agent Loop
 
-Majordomo picks the highest-priority `state:planning` issue and launches the planning agent, as a Claude Code cloud session or a Jenkins job depending on `planning_mode` in `shared/config.yaml`. The planning agent researches the task, and either posts questions or produces a spec doc PR. Humans answer questions and approve spec docs via PR review. Before launching a planning agent, Majordomo checks `shared/gh-list-impl-ready.sh` for higher-priority implementation work and defers planning if there is any (planning priority guard). If a session ends without a plan PR, `shared/requeue-planning.sh` queues the issue for planning again.
+Majordomo picks the highest-priority `state:planning` issue and launches the planning agent as a Claude Code cloud session. The planning agent researches the task, and either posts questions or produces a spec doc PR. Humans answer questions and approve spec docs via PR review. Before launching a planning agent, Majordomo checks `shared/gh-list-impl-ready.sh` for higher-priority implementation work and defers planning if there is any (planning priority guard). If a session ends without a plan PR, `shared/requeue-planning.sh` queues the issue for planning again.
 
 ### Plan Approval Spinoff
 
@@ -44,11 +44,11 @@ Each Epic has one feature→main PR, opened as a draft after its first stage. Wh
 
 ### State Tracking
 
-GitHub Issues are the pipeline's state store: `state:` labels hold each epic's state, and the checklist in the issue body holds its progress. See [`WORKFLOWS.md`](WORKFLOWS.md) for the labels. Because the pipeline reads its instructions and checklist from the issue body, `shared/gh-verify-trusted-edit.sh` pauses an epic if someone outside `allowed_gh_users` last edited it. Epics still in beads, the previous store, are moved over by `shared/migrate-beads-epics.py` before each Majordomo run.
+GitHub Issues are the pipeline's state store: `state:` labels hold each epic's state, and the checklist in the issue body holds its progress. See [`WORKFLOWS.md`](WORKFLOWS.md) for the labels. Because the pipeline reads its instructions and checklist from the issue body, `shared/gh-verify-trusted-edit.sh` pauses an epic if someone outside `allowed_gh_users` last edited it.
 
 ### Stale Task Sweep
 
-A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. It also resets stale tasks for any epics still in beads. Comment failures are logged but do not block the release. The job exits 0 even when some issues encounter errors (partial success is better than aborting the sweep).
+A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. If the feature branch's commits cannot be read, the claim is kept and an error is logged. Comment failures are logged but do not block the release. The job exits 0 even when some issues encounter errors (partial success is better than aborting the sweep).
 
 ### Documentation Librarian
 

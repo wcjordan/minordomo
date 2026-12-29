@@ -1,6 +1,6 @@
 # Claude Code Cloud Planner Setup
 
-This guide covers the manual steps for running the planner (`planning_mode: claude`) as a Claude Code scheduled task (routine) instead of a Jenkins job. The planner's instructions live in `minordomo-plan/system-prompt-cloud.md`.
+This guide covers the manual steps for setting up the planning agent as a Claude Code scheduled task (routine). The planner's instructions live in `minordomo-plan/system-prompt-cloud.md`.
 
 ---
 
@@ -130,30 +130,17 @@ To check in each repo:
 
 ---
 
-## Step 5: Switch the Config
+## Step 5: Add the Repo to `projects`
 
-Cloud planning is currently enabled. When setting up from scratch, enable it once all four routines are created and credentials are stored in Jenkins:
+Before Majordomo will plan issues for a repo, it must be listed in `shared/config.yaml`'s `projects:` section. A repo also needs its routine (Step 1) and credentials (Steps 2–3) in place before it is added, or Majordomo will fail on startup when it tries to bind the missing credentials.
 
 ```yaml
 # shared/config.yaml
-planning_mode: claude   # was: jenkins
+projects:
+  - repo: mynewrepo
 ```
 
-Commit and push to `main`. Majordomo will use cloud sessions for all planning triggers on the next run.
-
-To roll back to Jenkins-based planning:
-
-```yaml
-planning_mode: jenkins
-```
-
-Commit and push to `main`.
-
----
-
-## Partial Rollout
-
-`planning_mode` is a global setting — it applies to all repos or none. Per-repo overrides are not supported in V1. A future change could add a `planning_mode` field per project entry in `shared/config.yaml`'s `projects:` list.
+Commit and push to `main`. Majordomo will start planning issues for the repo on its next run.
 
 ---
 

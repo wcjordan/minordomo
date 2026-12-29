@@ -3,7 +3,7 @@
 # Usage: gh-epic-key.sh <repo> <issue-number> <title>
 # Output: <repo>-<slug>-<issue-number>
 # where slug is the title lowercased, non-alphanumeric runs replaced by _, leading/trailing _ stripped.
-# Example: "replace beads" title -> minordomo-replace_beads-436
+# Example: "add feature" title -> minordomo-add_feature-99
 
 set -euo pipefail
 
