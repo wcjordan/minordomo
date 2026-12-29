@@ -127,6 +127,8 @@ shared/jenkins-trigger.sh minordomo-steps "<epic_key>" "<start_stage_num>"
 
 The single-stage job, `minordomo-step`, is only run manually, from the Jenkins UI or with `shared/jenkins-trigger.sh minordomo-step "<epic_key>" "<stage_num>"`. Its stage parameter is `STAGE_NUM` rather than `START_STAGE_NUM`; the script sends the right one for each job.
 
+Jenkins learns a job's parameters from the last run of its Jenkinsfile and silently drops any it doesn't know. After a merge that adds or renames parameters, the first run of the job gets none of the new ones and fails; it does register them, so trigger the job again.
+
 ---
 
 ## Jenkinsfile sh Step CWD Behavior

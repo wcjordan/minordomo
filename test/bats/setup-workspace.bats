@@ -242,3 +242,10 @@ MOCK
     [ "$status" -ne 0 ]
     [[ "$output" == *"epic-key:minordomo-zzz"* ]]
 }
+
+@test "GH path: fails with a clear error when EPIC_KEY is not set" {
+    unset BEADS_TASK_ID EPIC_KEY
+    run bash -c "source '$REPO_ROOT/shared/setup-workspace.sh' worker"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: EPIC_KEY is not set"* ]]
+}
