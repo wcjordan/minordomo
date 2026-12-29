@@ -12,12 +12,15 @@ setup() {
     local mocks="$BATS_TEST_TMPDIR/mocks"
     mkdir -p "$mocks"
 
-    # gh mock: returns commit messages from the COMMIT_MESSAGES env var, or 404.
+    # gh mock: returns commit messages from the COMMIT_MESSAGES env var, or 404/502.
     # Handles --jq '.[].commit.message' by printing each message on its own line.
     cat > "$mocks/gh" <<'MOCK'
 #!/usr/bin/env bash
 if [[ "${GH_404:-}" == "1" ]]; then
     echo "404" >&2; exit 1
+fi
+if [[ "${GH_502:-}" == "1" ]]; then
+    echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1
 fi
 # If --jq is passed, output each commit message directly (one per line, like real gh).
 python3 -c "
@@ -37,22 +40,6 @@ MOCK
     export PATH="$mocks:$PATH"
 }
 
-@test "exits 0 when Beads-Task trailer matches (old form)" {
-    export COMMIT_MESSAGES="Implement something
-
-Beads-Task: minordomo-100.1"
-    run "$SCRIPT" minordomo minordomo-100 minordomo-100.1
-    [ "$status" -eq 0 ]
-}
-
-@test "exits 1 when Beads-Task trailer does not match" {
-    export COMMIT_MESSAGES="Implement something
-
-Beads-Task: minordomo-100.2"
-    run "$SCRIPT" minordomo minordomo-100 minordomo-100.1
-    [ "$status" -eq 1 ]
-}
-
 @test "exits 0 when Epic-Stage trailer matches (new form with stage number)" {
     export COMMIT_MESSAGES="Implement something
 
@@ -69,21 +56,24 @@ Epic-Stage: minordomo-replace_beads-436/2"
     [ "$status" -eq 1 ]
 }
 
-@test "exits 0 when Epic-Stage trailer is present and arg3 is a beads id (both formats checked)" {
-    # The script checks both trailer formats; Epic-Stage: epic_key/arg3 is tried for any arg3.
-    # When arg3 = "minordomo-100.1", Epic-Stage: minordomo-100/minordomo-100.1 won't match anything real,
-    # but Beads-Task: minordomo-100.1 should.
+@test "exits 1 when stage number 1 does not match stage 11 (whole-line matching)" {
     export COMMIT_MESSAGES="Implement something
 
-Beads-Task: minordomo-100.1"
-    run "$SCRIPT" minordomo minordomo-100 minordomo-100.1
-    [ "$status" -eq 0 ]
+Epic-Stage: minordomo-replace_beads-436/11"
+    run "$SCRIPT" minordomo minordomo-replace_beads-436 1
+    [ "$status" -eq 1 ]
 }
 
 @test "exits 1 when feature branch does not exist (404)" {
     export GH_404=1
-    run "$SCRIPT" minordomo minordomo-100 minordomo-100.1
+    run "$SCRIPT" minordomo minordomo-100 1
     [ "$status" -eq 1 ]
+}
+
+@test "exits 2 when GitHub returns a non-404 error (502)" {
+    export GH_502=1
+    run "$SCRIPT" minordomo minordomo-100 1
+    [ "$status" -eq 2 ]
 }
 
 @test "exits 2 when wrong number of args" {

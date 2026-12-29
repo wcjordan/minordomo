@@ -13,514 +13,6 @@ setup() {
     MOCKS="$BATS_TEST_TMPDIR/mocks"
     mkdir -p "$MOCKS"
     export MOCKS PATH="$MOCKS:$PATH"
-
-    # Default bd mock: handles all subcommands used by sweep + sub-scripts
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list)
-        echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"}]'
-        ;;
-    show)
-        case "$2" in
-            minordomo-test-1)
-                echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1","status":"in_progress","description":null}]'
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    # Default gh mock: all operations succeed
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1-$2" in
-    pr-list)
-        echo '[]'
-        ;;
-    issue-view)
-        echo '{"comments":[{"body":"Jira Epic: MDOMO-10"}]}'
-        ;;
-    issue-comment)
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh"
-}
-
-# ---------------------------------------------------------------------------
-# Happy path: one stale task is reset and commented
-# ---------------------------------------------------------------------------
-
-@test "happy path: one stale task is reset and commented" {
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 1 stale task(s) to open (0 comment errors)."
-}
-
-# ---------------------------------------------------------------------------
-# Multiple stale tasks: all are swept
-# ---------------------------------------------------------------------------
-
-@test "multiple stale tasks: all are swept" {
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list)
-        echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"},{"id":"minordomo-test-2","started_at":"2020-01-01T00:00:00Z","title":"Stage 2: Test","status":"in_progress"}]'
-        ;;
-    show)
-        case "$2" in
-            minordomo-test-1|minordomo-test-2)
-                echo "[{\"id\":\"$2\",\"title\":\"Stage 1: Test\",\"parent\":\"minordomo-story-1\",\"status\":\"in_progress\",\"description\":null}]"
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 2 stale task(s) to open (0 comment errors)."
-}
-
-# ---------------------------------------------------------------------------
-# Non-stale task: started less than 12 hours ago — not reset
-# ---------------------------------------------------------------------------
-
-@test "non-stale task: started 1 hour ago is not reset" {
-    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
-    cat > "$MOCKS/bd" << MOCK
-#!/usr/bin/env bash
-case "\$1" in
-    list)
-        echo "[{\"id\":\"minordomo-test-1\",\"started_at\":\"${recent}\",\"title\":\"Stage 1: Test\",\"status\":\"in_progress\"}]"
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        touch "$MOCKS/update-was-called"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 0 stale task(s) to open (0 comment errors)."
-    [ ! -f "$MOCKS/update-was-called" ]
-}
-
-# ---------------------------------------------------------------------------
-# get-epic-key.sh failure: task is still reset
-# ---------------------------------------------------------------------------
-
-@test "get-epic-key failure: task is still reset, comment error counted" {
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list)
-        echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"}]'
-        ;;
-    show)
-        # Return task with no parent — causes get-story-key.sh to fail
-        echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":null,"status":"in_progress","description":null}]'
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 1 stale task(s) to open (1 comment errors)."
-}
-
-# ---------------------------------------------------------------------------
-# gh issue comment failure: task is still reset
-# ---------------------------------------------------------------------------
-
-@test "gh issue comment failure: task is still reset, comment error counted" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1-$2" in
-    pr-list)
-        echo '[]'
-        ;;
-    issue-view)
-        echo '{"comments":[{"body":"Jira Epic: MDOMO-10"}]}'
-        ;;
-    issue-comment)
-        exit 1
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 1 stale task(s) to open (1 comment errors)."
-}
-
-# ---------------------------------------------------------------------------
-# Task has an open PR: task is skipped (not reset)
-# ---------------------------------------------------------------------------
-
-@test "task with open PR: skipped entirely" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1-$2" in
-    pr-list)
-        echo '[{"number":42}]'
-        ;;
-    issue-comment)
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list)
-        echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"}]'
-        ;;
-    show)
-        case "$2" in
-            minordomo-test-1)
-                echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1","status":"in_progress","description":null}]'
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        touch "$MOCKS/update-was-called"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 0 stale task(s) to open (0 comment errors)."
-    [ ! -f "$MOCKS/update-was-called" ]
-}
-
-# ---------------------------------------------------------------------------
-# Task has a merged PR: task is skipped (not reset)
-# ---------------------------------------------------------------------------
-
-@test "task with merged PR: skipped (not reset)" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-if [[ "$*" == *"--state merged"* ]]; then
-    echo '[{"number":42}]'
-elif [[ "$*" == *"--state open"* ]]; then
-    echo '[]'
-fi
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list)
-        echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"}]'
-        ;;
-    show)
-        case "$2" in
-            minordomo-test-1)
-                echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1","status":"in_progress","description":null}]'
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        touch "$MOCKS/update-was-called"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 0 stale task(s) to open (0 comment errors)."
-    [ ! -f "$MOCKS/update-was-called" ]
-}
-
-# ---------------------------------------------------------------------------
-# bd list returns empty: exits 0 with Swept 0 message
-# ---------------------------------------------------------------------------
-
-@test "bd list returns empty: exits 0 with Swept 0 message" {
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list)
-        echo '[]'
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    echo "$output" | grep -q "Swept 0 stale task(s) to open (0 comment errors)."
-}
-
-# ---------------------------------------------------------------------------
-# Stage already on the feature branch: closed, not reset
-# ---------------------------------------------------------------------------
-
-@test "stage whose commit is on the feature branch: closed instead of reset" {
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    api) printf 'Add a\n\nBeads-Task: minordomo-test-1\n' ;;
-    *) echo '[]' ;;
-esac
-MOCK
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1 $2" in
-    "list "*) echo '[{"id":"minordomo-test-1","started_at":"2020-01-01T00:00:00Z","title":"Stage 1: Test","status":"in_progress"}]' ;;
-    "show minordomo-test-1") echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1"}]' ;;
-    "show "*) echo '[{"id":"minordomo-story-1","title":"Story: T","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99"}]' ;;
-    update*) touch "$MOCKS/update-was-called" ;;
-    "close minordomo-test-1") touch "$MOCKS/close-was-called" ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh" "$MOCKS/bd"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    [ -f "$MOCKS/close-was-called" ]
-    [ ! -f "$MOCKS/update-was-called" ]
-}
-
-# ---------------------------------------------------------------------------
-# Fast-reset path: Plan bead in_progress with needs-input label
-# ---------------------------------------------------------------------------
-
-@test "plan bead with needs-input: fast-reset immediately (no 12h wait)" {
-    # Plan bead started 1 hour ago — not stale under the 12h rule, but has needs-input
-    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
-    cat > "$MOCKS/bd" << MOCK
-#!/usr/bin/env bash
-case "\$1" in
-    list)
-        echo "[{\"id\":\"minordomo-plan-1\",\"started_at\":\"${recent}\",\"title\":\"Plan: Test feature\",\"status\":\"in_progress\"}]"
-        ;;
-    show)
-        case "\$2" in
-            minordomo-plan-1)
-                echo '[{"id":"minordomo-plan-1","title":"Plan: Test feature","parent":"minordomo-story-1","status":"in_progress","description":null}]'
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        touch "$MOCKS/update-was-called"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1-$2" in
-    pr-list)
-        echo '[]'
-        ;;
-    issue-view)
-        echo '{"labels":[{"name":"needs-input"}]}'
-        ;;
-    issue-comment)
-        touch "$MOCKS/comment-was-posted"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    [ -f "$MOCKS/update-was-called" ]
-    [ -f "$MOCKS/comment-was-posted" ]
-    echo "$output" | grep -q "Swept 1 stale task(s) to open"
-}
-
-@test "plan bead without needs-input: not fast-reset when not stale" {
-    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
-    cat > "$MOCKS/bd" << MOCK
-#!/usr/bin/env bash
-case "\$1" in
-    list)
-        echo "[{\"id\":\"minordomo-plan-1\",\"started_at\":\"${recent}\",\"title\":\"Plan: Test feature\",\"status\":\"in_progress\"}]"
-        ;;
-    show)
-        case "\$2" in
-            minordomo-plan-1)
-                echo '[{"id":"minordomo-plan-1","title":"Plan: Test feature","parent":"minordomo-story-1","status":"in_progress","description":null}]'
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        touch "$MOCKS/update-was-called"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1-$2" in
-    pr-list)
-        echo '[]'
-        ;;
-    issue-view)
-        echo '{"labels":[]}'
-        ;;
-    issue-comment)
-        touch "$MOCKS/comment-was-posted"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    [ ! -f "$MOCKS/update-was-called" ]
-    echo "$output" | grep -q "Swept 0 stale task(s) to open"
-}
-
-@test "non-plan bead with needs-input: not fast-reset (only Plan beads get fast path)" {
-    recent=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
-    cat > "$MOCKS/bd" << MOCK
-#!/usr/bin/env bash
-case "\$1" in
-    list)
-        echo "[{\"id\":\"minordomo-test-1\",\"started_at\":\"${recent}\",\"title\":\"Stage 1: Test\",\"status\":\"in_progress\"}]"
-        ;;
-    show)
-        case "\$2" in
-            minordomo-test-1)
-                echo '[{"id":"minordomo-test-1","title":"Stage 1: Test","parent":"minordomo-story-1","status":"in_progress","description":null}]'
-                ;;
-            minordomo-story-1)
-                echo '[{"id":"minordomo-story-1","title":"Story: Test feature","description":"GH Issue: https://github.com/wcjordan/minordomo/issues/99","parent":null,"status":"open"}]'
-                ;;
-            *)
-                echo '[]'
-                ;;
-        esac
-        ;;
-    dolt)
-        exit 0
-        ;;
-    update)
-        touch "$MOCKS/update-was-called"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-
-    cat > "$MOCKS/gh" << 'MOCK'
-#!/usr/bin/env bash
-case "$1-$2" in
-    pr-list)
-        echo '[]'
-        ;;
-    issue-view)
-        echo '{"labels":[{"name":"needs-input"}]}'
-        ;;
-    issue-comment)
-        touch "$MOCKS/comment-was-posted"
-        exit 0
-        ;;
-esac
-MOCK
-    chmod +x "$MOCKS/gh"
-
-    run "$SCRIPT"
-    [ "$status" -eq 0 ]
-    # Non-plan bead started recently — no reset (not stale, no fast path)
-    [ ! -f "$MOCKS/update-was-called" ]
-    echo "$output" | grep -q "Swept 0 stale task(s) to open"
 }
 
 # ===========================================================================
@@ -528,7 +20,6 @@ MOCK
 # ===========================================================================
 #
 # Helpers used in GH sweep tests:
-#   - bd list returns [] (no beads tasks; isolates GH sweep)
 #   - gh mock handles all API calls across sweep + gh-checklist.sh + gh-verify-trusted-edit.sh
 #   - gh-epic-key.sh runs as a real script (pure bash, no gh calls)
 #   - Issue: minordomo#99, title "Test epic" → epic key: minordomo-test_epic-99
@@ -536,8 +27,10 @@ MOCK
 _gh_mock_body() {
     # $1: timeline age comment ("stale" or "fresh")
     # $2: commit message to return for commits endpoint (empty for not-pushed)
+    # $3: (optional) "commits_fail" to simulate GitHub read failure for commits
     local age_comment="$1"
     local commit_msg="$2"
+    local commits_mode="${3:-}"
 
     if [ "$age_comment" = "stale" ]; then
         local labeled_ts="2020-01-01T00:00:00Z"
@@ -548,6 +41,7 @@ _gh_mock_body() {
     fi
 
     local commit_line="$commit_msg"
+    local commits_fail="${commits_mode}"
 
     cat > "$MOCKS/gh" << MOCK
 #!/usr/bin/env bash
@@ -593,12 +87,15 @@ case "\$subcmd-\$arg2" in
         exit 0
         ;;
     api-repos/wcjordan/minordomo/commits*)
+        if [ "${commits_fail}" = "commits_fail" ]; then
+            echo "gh: Bad Gateway (HTTP 502)" >&2
+            exit 1
+        fi
         # Return commit message for published-stage check (--jq strips JSON; mock returns raw)
         echo "${commit_line}"
         exit 0
         ;;
     api-/repos/wcjordan/minordomo/issues/99/timeline*)
-        # unused by the trust check when the body was never edited
         echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"${labeled_ts}"}]'
         exit 0
         ;;
@@ -608,7 +105,6 @@ case "\$subcmd-\$arg2" in
         exit 0
         ;;
     api-/repos/wcjordan/minordomo/issues/*)
-        # gh-verify-trusted-edit.sh on other sub-paths or labels endpoint
         echo '[]'
         exit 0
         ;;
@@ -622,23 +118,11 @@ MOCK
     chmod +x "$MOCKS/gh"
 }
 
-_bd_empty_mock() {
-    cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-    list) echo '[]' ;;
-    *) exit 0 ;;
-esac
-MOCK
-    chmod +x "$MOCKS/bd"
-}
-
 # ---------------------------------------------------------------------------
 # GH sweep: stale stage-in-progress issue — releases claim and posts comment
 # ---------------------------------------------------------------------------
 
 @test "GH sweep: stale stage-in-progress issue releases claim and posts comment" {
-    _bd_empty_mock
     _gh_mock_body stale ""
 
     run "$SCRIPT"
@@ -652,7 +136,6 @@ MOCK
 # ---------------------------------------------------------------------------
 
 @test "GH sweep: stage already on feature branch — ticks checklist instead of commenting" {
-    _bd_empty_mock
     _gh_mock_body stale "Epic-Stage: minordomo-test_epic-99/1"
 
     run "$SCRIPT"
@@ -667,13 +150,146 @@ MOCK
 # ---------------------------------------------------------------------------
 
 @test "GH sweep: non-stale stage-in-progress issue is not reset" {
-    _bd_empty_mock
     _gh_mock_body fresh ""
 
     run "$SCRIPT"
     [ "$status" -eq 0 ]
     [ ! -f "$MOCKS/gh-comment-posted" ]
-    # Neither GH sweep line should appear
-    ! echo "$output" | grep -q "GH sweep: released"
-    ! echo "$output" | grep -q "Ticked"
+    echo "$output" | grep -q "GH sweep: released 0 stale claim(s)"
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: unreadable commits — claim kept, no comment posted
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: unreadable commit list keeps claim and logs error" {
+    _gh_mock_body stale "" commits_fail
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    # Claim not released: no comment, no "released" in output
+    [ ! -f "$MOCKS/gh-comment-posted" ]
+    echo "$output" | grep -q "GH sweep: released 0 stale claim(s)"
+    echo "$output" | grep -qi "ERROR.*Could not read"
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: comment fails — claim is still released
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: failed comment still releases claim" {
+    _gh_mock_body stale ""
+
+    # Override gh to fail on issue-comment
+    cat > "$MOCKS/gh" << 'MOCK'
+#!/usr/bin/env bash
+subcmd="$1"
+arg2="$2"
+case "$subcmd-$arg2" in
+    issue-comment)
+        exit 1
+        ;;
+    api-repos/wcjordan/minordomo/issues\?*)
+        echo '[{"number":99,"title":"Test epic"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/*/issues\?*)
+        echo '[]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues/99/timeline*)
+        echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2020-01-01T00:00:00Z"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/commits*)
+        echo ""
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/99)
+        echo '{"title":"Test epic","labels":[],"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Test stage"}'
+        exit 0
+        ;;
+    api-graphql)
+        echo '{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}'
+        exit 0
+        ;;
+    api---method)
+        touch "$MOCKS/claim-released"
+        exit 0
+        ;;
+    api-/repos/*)
+        echo '[]'
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q "GH sweep: released 1 stale claim(s) (1 comment errors)"
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: two stale issues in one run — both swept
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: two stale issues are both swept" {
+    # Return two stale issues
+    cat > "$MOCKS/gh" << 'MOCK'
+#!/usr/bin/env bash
+subcmd="$1"
+arg2="$2"
+case "$subcmd-$arg2" in
+    issue-comment)
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues\?*)
+        echo '[{"number":99,"title":"Test epic"},{"number":100,"title":"Another epic"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/*/issues\?*)
+        echo '[]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues/*/timeline*)
+        echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2020-01-01T00:00:00Z"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/commits*)
+        echo ""
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/99)
+        echo '{"title":"Test epic","labels":[],"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Test stage"}'
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/100)
+        echo '{"title":"Another epic","labels":[],"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Another stage"}'
+        exit 0
+        ;;
+    api-graphql)
+        echo '{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}'
+        exit 0
+        ;;
+    api---method)
+        exit 0
+        ;;
+    api-/repos/*)
+        echo '[]'
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+MOCK
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q "GH sweep: released 2 stale claim(s)"
 }

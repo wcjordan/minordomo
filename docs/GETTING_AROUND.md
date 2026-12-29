@@ -79,6 +79,7 @@ minordomo/
 │   ├── remove-planning-docs.sh — Deletes the spec and research docs from the feature branch
 │   ├── finalize-epic-pr.sh — Writes the epic PR's final title and description and marks it ready
 │   ├── check-epic-pr-merged.sh — Checks for a merged epic PR (currently unused; see epic-pr-state.sh)
+│   ├── check-stage-pushed.sh — Checks whether a stage's commit is on the feature branch; used by the sweep
 │   │
 │   │   # Error handling, reporting and notifications
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
@@ -92,11 +93,6 @@ minordomo/
 │   ├── notify-pr-discord.js — Sends Discord message for each PR URL found in run log; always exits 0
 │   ├── discord-send.js     — Sends a single Discord message
 │   │
-│   │   # Legacy beads support, kept until this epic is merged
-│   ├── beads-write.sh      — Wraps a `bd` write with a Dolt pull and push
-│   ├── get-story-key.sh    — Looks up the epic key, issue and repo of a bead
-│   ├── check-pr-merged.sh  — Checks for a bead's merged PR; used by the sweep
-│   └── check-stage-pushed.sh — Checks whether a stage's commit is on the feature branch; used by the sweep
 ├── test/
 │   ├── bats/               — Bats unit tests for shared shell scripts
 │   ├── fixtures/           — Test fixture data
