@@ -1,7 +1,0 @@
-{
-  "database": "dolt",
-  "backend": "dolt",
-  "dolt_mode": "embedded",
-  "dolt_database": "minordomo",
-  "project_id": "67c54338-684a-472c-8b39-908fca4d3324"
-}

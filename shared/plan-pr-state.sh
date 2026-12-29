@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Report the state of an epic's plan PR: a PR from a task/ branch into feature/<epic_key>.
-# Matching on the base branch finds the PR whatever the task branch is called, including plan PRs
-# opened under a beads ID before the epic was migrated.
+# Matching on the base branch finds the PR whatever the task branch is called.
 # Usage: plan-pr-state.sh <repo> <epic_key>
 # Output (stdout): merged, open or none (a PR closed without merging counts as none).
 # Exits non-zero if the PR list cannot be read.

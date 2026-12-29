@@ -77,8 +77,7 @@ process.stdin.on('end', () => {
     const question = trimmed.slice('NEEDS_INPUT:'.length).trim();
     const repo = process.env.REPO || '';
     const ghIssueNumber = process.env.GH_ISSUE_NUMBER || '';
-    const beadsTaskId = process.env.BEADS_TASK_ID || '';
-    spawnSync(`${SHARED_DIR}/apply-needs-input.sh`, [repo, ghIssueNumber, beadsTaskId, question], { stdio: 'inherit' });
+    spawnSync(`${SHARED_DIR}/apply-needs-input.sh`, [repo, ghIssueNumber, question], { stdio: 'inherit' });
   }
 
   // Write the session-done sentinel so run-claude.sh's background monitor terminates the session

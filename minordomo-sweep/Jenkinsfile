@@ -1,4 +1,4 @@
-// Sweep job: resets stale in-progress beads tasks back to open.
+// Sweep job: releases stale stage-in-progress GH labels.
 // NOTE: A Jenkins pipeline job must be manually created in the Jenkins UI,
 // pointing to minordomo-sweep/Jenkinsfile in this repo. It is not auto-created.
 
@@ -52,13 +52,7 @@ pipeline {
 
                         source shared/setup-env.sh
 
-                        gh auth setup-git
-                        [ -d .beads ] && chmod 700 .beads
-                        bd bootstrap --quiet && bd dolt pull
-
                         shared/sweep-stale-tasks.sh
-
-                        bd dolt push
                     '''
                 }
             }

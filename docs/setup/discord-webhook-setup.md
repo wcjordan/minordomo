@@ -42,4 +42,4 @@ In your Jenkins instance, create a **Secret text** credential:
 
 - If the `discord-webhook-url` credential does not exist, Jenkins will fail to inject it and the build will fail. The credential must be created before deploying the Jenkinsfile changes that bind it.
 - The notification scripts never fail a build — a Discord delivery failure will not break builds.
-- PR notifications cover feature→main PRs, and planning spec PRs when `planning_mode` is `jenkins`. Cloud planning sessions don't send Discord messages. A feature→main PR sends one message when it is opened as a draft and another when it is ready for review.
+- PR notifications cover feature→main PRs and planning spec PRs. Cloud planning sessions don't send Discord messages. A feature→main PR sends one message when it is opened as a draft and another when it is ready for review.

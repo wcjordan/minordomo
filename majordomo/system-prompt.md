@@ -68,7 +68,7 @@ For each project in config:
    ```bash
    shared/list-new-issues.sh <repo>
    ```
-   The script ensures pipeline labels exist on the repo, then returns open issues whose author is in `allowed_gh_users`, leaving out issues labelled `backlog`, `skip`, `pipeline-ingested` or `beads-ingested` (idempotency gate). Do not label any issue it leaves out.
+   The script ensures pipeline labels exist on the repo, then returns open issues whose author is in `allowed_gh_users`, leaving out issues labelled `backlog`, `skip`, or `pipeline-ingested` (idempotency gate). Do not label any issue it leaves out.
 2. If the script fails, log a per-repo error and continue to the next project.
 3. For each entry in `issues`:
    a. Apply `pipeline-ingested` label:
@@ -111,10 +111,9 @@ Log `{"step": "sync_pr_merge_status", "status": "skipped", "message": "stages ar
 
 ### Step 5: Evaluate Planning Tasks
 
-Launch at most one planning agent per Majordomo run. Before this run started, the Jenkinsfile moved
-any epics still tracked in beads to GitHub issues (`shared/migrate-beads-epics.py`) and requeued
-planning sessions that ended without a plan PR (`shared/requeue-planning.sh`), so this step only
-reads GitHub issues.
+Launch at most one planning agent per Majordomo run. Before this run started, the Jenkinsfile
+requeued planning sessions that ended without a plan PR (`shared/requeue-planning.sh`), so this step
+only reads GitHub issues.
 
 1. **List planning issues.** For each project in config:
    ```bash
@@ -146,14 +145,7 @@ reads GitHub issues.
    ```
    If either call fails: log the error, set `planning_agent_launched: false`, skip to Step 6.
 
-5. **Launch the planning agent.** Read `planning_mode` from config (loaded in Step 1; defaults to `jenkins` if absent).
-
-   **If `planning_mode` is `jenkins`:**
-   ```bash
-   shared/jenkins-trigger.sh minordomo-plan "<epic_key>"
-   ```
-
-   **If `planning_mode` is `claude`:**
+5. **Launch the planning agent.**
    ```bash
    SESSION_URL=$(shared/claude-trigger.sh "<repo>" "<epic_key>" "feature/<epic_key>" "<number>")
    ```
@@ -162,7 +154,7 @@ reads GitHub issues.
    gh issue comment "<number>" --repo "wcjordan/<repo>" --body "Planning session started: <SESSION_URL>"
    ```
 
-   **If the trigger fails in either mode:** log the error, move the issue back, set `planning_agent_launched: false`, and skip to Step 6:
+   **If the trigger fails:** log the error, move the issue back, set `planning_agent_launched: false`, and skip to Step 6:
    ```bash
    shared/gh-state-label.sh set "<repo>" "<number>" state:planning
    shared/gh-state-label.sh remove "<repo>" "<number>" state:plan-awaiting-review

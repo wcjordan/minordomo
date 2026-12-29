@@ -40,7 +40,7 @@ echo '{"tool_input": {"command": "git push origin main"}}' | shared/pre-bash-gua
 
 ## Cloud Session Constraints
 
-The Librarian, and the planning agent when `planning_mode: claude` is set in `shared/config.yaml`, run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in three ways:
+The Librarian and the planning agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in three ways:
 
 - **`gh issue`, `gh pr` and GraphQL calls are blocked.** Use `gh api` REST calls instead. Scripts that need GraphQL, such as `shared/gh-verify-trusted-edit.sh` (and so most `shared/gh-checklist.sh` actions), only work from Jenkins jobs.
 - **Branches default to a `claude/` prefix.** Prompts must explicitly tell Claude to use a different branch name, e.g. `task/<epic-key>` or `librarian/<date>`.
@@ -50,11 +50,11 @@ The Librarian, and the planning agent when `planning_mode: claude` is set in `sh
 
 ## Agent Startup Sequence
 
-Planning and worker containers source `shared/bootstrap.sh <planning|worker>` before invoking Claude, which runs these scripts in order:
+Worker containers source `shared/bootstrap.sh` before invoking Claude, which runs these scripts in order:
 
 1. `shared/setup-env.sh` — derives `GH_TOKEN`, `JENKINS_USERNAME`, `BASE_BRANCH` from Jenkins-injected credentials
 2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json` and installs the hooks in `~/.claude/hooks/`
-3. `shared/setup-workspace.sh <mode>` — clones the target repo and checks out the feature branch (worker) or a task branch (planning agent)
+3. `shared/setup-workspace.sh` — clones the target repo and checks out the feature branch
 
 Majordomo sources only the first two, directly from `majordomo/Jenkinsfile`. Cloud sessions use none of them.
 
@@ -71,23 +71,14 @@ source shared/pipeline-helpers.sh
 Available functions:
 - **`has_needs_input <repo> <issue_number>`** — returns exit 0 if the GH issue carries the `needs-input` label, exit 1 otherwise
 - **`extract_priority <labels_json>`** — extracts the first P0–P4 label from a GH labels JSON array, defaulting to `P2`
-- **`beads_task_id_by_title <title>`** — legacy migration helper; finds a beads task ID by exact title (still present during beads→GH transition)
 
-`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, optionally reset beads task, release the `stage-in-progress` claim, send a Discord message). Usage:
-
-```bash
-shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id_or_empty>" "<comment_body>"
-```
-
-Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if the label, comment or beads reset fails; releasing the claim and the Discord message are best-effort.
-
-`shared/planner-error-exit.sh` encapsulates the two-step error exit for the Jenkins planning agent (apply `needs-input` and post GH comment + optionally reset beads task to open). Usage:
+`shared/apply-needs-input.sh` encapsulates the needs-input protocol (apply label, post comment, release the `stage-in-progress` claim, send a Discord message). Usage:
 
 ```bash
-shared/planner-error-exit.sh "<beads_task_id_or_empty>" "<repo>" "<gh_issue_number>" "<comment_body>"
+shared/apply-needs-input.sh "<repo>" "<issue_number>" "<comment_body>"
 ```
 
-Pass "" for `beads_task_id` when the epic is GH-tracked. The label and comment are best-effort (failure is logged and execution continues); beads reset (when given) is required (failure causes non-zero exit).
+Exits non-zero and logs to stderr identifying the failed step if the label or comment fails; releasing the claim and the Discord message are best-effort.
 
 `shared/worker-error-exit.sh` is the worker's equivalent: it applies `needs-input`, posts a GH comment and releases the stage claim, all best-effort. Usage:
 
@@ -101,13 +92,11 @@ shared/worker-error-exit.sh "<repo>" "<issue_number>" "<comment_body>"
 
 **Epics:** Each epic is a GitHub Issue, and its state is held in the issue's labels (see [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md)). There are no separate planning or implementation tasks.
 
-**Epic key:** `<repo>-<slug>-<issue-number>`, e.g. `minordomo-replace_beads-436`. Branches and spec paths are named after it, so it must not change during an epic's life. Always get it from `shared/resolve-epic-key.sh` (or `gh-list-epics.sh`, which calls it); never derive it from the issue title. Epics migrated from beads keep their Story bead ID as the key, recorded in an `epic-key:<key>` label.
+**Epic key:** `<repo>-<slug>-<issue-number>`, e.g. `minordomo-add_feature-99`. Branches and spec paths are named after it, so it must not change during an epic's life. Always get it from `shared/resolve-epic-key.sh` (or `gh-list-epics.sh`, which calls it); never derive it from the issue title. An epic whose key was not derived from its title keeps its original key, recorded in an `epic-key:<key>` label.
 
 **Stages:** Each stage is a `Stage N: <title>` item in the `## Implementation Stages` checklist in the issue body. `shared/create-stage-checklist.py` creates the checklist from the spec doc's `## Stage N: <title>` headings, which must be numbered 1..N in order; never write it by hand.
 
 **Trusted edits:** Most `gh-checklist.sh` actions first check that the issue body was last edited by a user in `allowed_gh_users`. If not, the issue gets the `state:blocked-untrusted-edit` label and the pipeline leaves it alone until an allowed user reviews the edit and removes the label.
-
-**Legacy beads:** Epics that were still in beads are moved to GitHub by `shared/migrate-beads-epics.py`, which runs before Majordomo. The remaining beads scripts and `bd` calls are kept only for that transition; don't build on them.
 
 **Stage ordering within an Epic:** determined by the checklist order in the GH issue body — stages are ticked from top to bottom. `gh-checklist.sh first-unchecked` returns the next stage number.
 
@@ -118,9 +107,6 @@ shared/worker-error-exit.sh "<repo>" "<issue_number>" "<comment_body>"
 Majordomo triggers sub-agents via `shared/jenkins-trigger.sh <job-name> <epic-key> [<stage-num>]`. The script reads `JENKINS_USERNAME`, `JENKINS_API_KEY`, `ROOT_DOMAIN`, and `BASE_BRANCH` from the environment and POSTs to the Jenkins `buildWithParameters` endpoint:
 
 ```bash
-# Planning agent
-shared/jenkins-trigger.sh minordomo-plan "<epic_key>"
-
 # Worker (multi-step; runs all stages in one Jenkins run)
 shared/jenkins-trigger.sh minordomo-steps "<epic_key>" "<start_stage_num>"
 ```
@@ -150,7 +136,7 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 - **Keep `shared/check-work-needed.py` in sync with Majordomo's steps.** It runs before Majordomo and skips launching Claude when no step has anything to do. A new or changed step that isn't reflected there may never run.
 - **Put deterministic commands in shared scripts, not inline in `system-prompt.md`.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps system prompts readable and commands testable.
 - **New GH calls must use `gh api` REST endpoints**, not `gh issue`, `gh pr`, or GraphQL — those are blocked in Claude cloud sessions. Existing scripts that already use `gh issue`/`gh pr` are not being migrated until a dedicated epic; only net-new GH operations use `gh api`.
-- **Workers never close their own stage or push.** Workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` checks for `bd close` when `AGENT_ROLE` is `worker` or `planning`, and for `git push` when it is `worker`.
+- **Workers never push.** Workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` blocks `git push` when `AGENT_ROLE` is `worker`.
 
 ---
 
@@ -166,4 +152,4 @@ Runs shellcheck, a prompt validation script, a dry run of the setup scripts, `ma
 
 ## Tracking Work
 
-Work is tracked in GitHub issues. File an issue for any follow-up work you find, using `gh api`. Don't create beads or use `bd` to track tasks.
+Work is tracked in GitHub issues. File an issue for any follow-up work you find, using `gh api`.

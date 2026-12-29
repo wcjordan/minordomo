@@ -8,15 +8,15 @@ setup() {
 }
 
 @test "basic: lowercases and slugifies title" {
-    run "$REPO_ROOT/shared/gh-epic-key.sh" minordomo 436 "Replace beads with GitHub issues"
+    run "$REPO_ROOT/shared/gh-epic-key.sh" minordomo 99 "Add Feature with Multiple Words"
     [ "$status" -eq 0 ]
-    [ "$output" = "minordomo-replace_beads_with_github_issues-436" ]
+    [ "$output" = "minordomo-add_feature_with_multiple_words-99" ]
 }
 
 @test "simple title matches design-decisions example" {
-    run "$REPO_ROOT/shared/gh-epic-key.sh" minordomo 436 "replace beads"
+    run "$REPO_ROOT/shared/gh-epic-key.sh" minordomo 99 "add feature"
     [ "$status" -eq 0 ]
-    [ "$output" = "minordomo-replace_beads-436" ]
+    [ "$output" = "minordomo-add_feature-99" ]
 }
 
 @test "handles special characters and punctuation" {

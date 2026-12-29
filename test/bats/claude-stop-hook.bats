@@ -81,7 +81,7 @@ STUB
 @test "NEEDS_INPUT prefix: exits 0" {
     setup_fake_cwd
     make_transcript "NEEDS_INPUT: What is the API endpoint URL?"
-    run env INTERACTIVE_MODE=true REPO=myrepo GH_ISSUE_NUMBER=42 BEADS_TASK_ID=beads-123 \
+    run env INTERACTIVE_MODE=true REPO=myrepo GH_ISSUE_NUMBER=42 \
         SHARED="$FAKE_CWD/shared" \
         node "$SCRIPT" <<< "$(make_hook_input)"
     [ "$status" -eq 0 ]
@@ -90,21 +90,20 @@ STUB
 @test "NEEDS_INPUT prefix: invokes apply-needs-input.sh with correct args" {
     setup_fake_cwd
     make_transcript "NEEDS_INPUT: What is the API endpoint URL?"
-    env INTERACTIVE_MODE=true REPO=myrepo GH_ISSUE_NUMBER=42 BEADS_TASK_ID=beads-123 \
+    env INTERACTIVE_MODE=true REPO=myrepo GH_ISSUE_NUMBER=42 \
         SHARED="$FAKE_CWD/shared" \
         node "$SCRIPT" <<< "$(make_hook_input)"
     [ -f "$STUB_OUT" ]
     # Each arg on its own line
     [ "$(sed -n '1p' "$STUB_OUT")" = "myrepo" ]
     [ "$(sed -n '2p' "$STUB_OUT")" = "42" ]
-    [ "$(sed -n '3p' "$STUB_OUT")" = "beads-123" ]
-    [ "$(sed -n '4p' "$STUB_OUT")" = "What is the API endpoint URL?" ]
+    [ "$(sed -n '3p' "$STUB_OUT")" = "What is the API endpoint URL?" ]
 }
 
 @test "NEEDS_INPUT prefix: writes transcript path before invoking apply-needs-input.sh" {
     setup_fake_cwd
     make_transcript "NEEDS_INPUT: Please clarify scope."
-    env INTERACTIVE_MODE=true REPO=r GH_ISSUE_NUMBER=1 BEADS_TASK_ID=t \
+    env INTERACTIVE_MODE=true REPO=r GH_ISSUE_NUMBER=1 \
         SHARED="$FAKE_CWD/shared" \
         node "$SCRIPT" <<< "$(make_hook_input)"
     [ "$(cat "$CLAUDE_TRANSCRIPT_PATH_FILE")" = "$TRANSCRIPT" ]
@@ -113,7 +112,7 @@ STUB
 @test "handles leading whitespace before NEEDS_INPUT" {
     setup_fake_cwd
     make_transcript "  NEEDS_INPUT: What branch should I target?"
-    run env INTERACTIVE_MODE=true REPO=r GH_ISSUE_NUMBER=1 BEADS_TASK_ID=t \
+    run env INTERACTIVE_MODE=true REPO=r GH_ISSUE_NUMBER=1 \
         SHARED="$FAKE_CWD/shared" \
         node "$SCRIPT" <<< "$(make_hook_input)"
     [ "$status" -eq 0 ]
@@ -122,7 +121,7 @@ STUB
 @test "successful run log JSON in last message: exits 0" {
     node -e "
 const fs = require('fs');
-const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',beads_task_id:'minordomo-123.1',status:'success',steps:[],errors:[]};
+const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',status:'success',steps:[],errors:[]};
 const lines = [
   JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text:'Do the task'}]}}),
   JSON.stringify({type:'assistant',message:{role:'assistant',content:[{type:'text',text:JSON.stringify(runLog)}]}})
@@ -136,7 +135,7 @@ fs.writeFileSync('$TRANSCRIPT', lines.join('\n') + '\n');
 @test "failed run log JSON in last message: exits 0" {
     node -e "
 const fs = require('fs');
-const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',beads_task_id:'minordomo-123.1',status:'failure',steps:[],errors:['something broke']};
+const runLog = {run_id:'jenkins-42',timestamp:'2026-06-10T00:00:00Z',status:'failure',steps:[],errors:['something broke']};
 const lines = [
   JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text:'Do the task'}]}}),
   JSON.stringify({type:'assistant',message:{role:'assistant',content:[{type:'text',text:JSON.stringify(runLog)}]}})

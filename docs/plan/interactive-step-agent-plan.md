@@ -8,7 +8,7 @@ Delivered as two independent stories, each merged to main separately.
 
 ## Motivation
 
-The current minordomo-step agent uses `claude -p` (non-interactive). When it hits an unresolvable blocker it invokes the needs-input protocol: labels the GH issue, posts a comment, and resets the beads task to open — effectively abandoning the run. A human must then re-trigger the job after answering the question.
+The current minordomo-step agent uses `claude -p` (non-interactive). When it hits an unresolvable blocker it invokes the needs-input protocol: labels the GH issue, posts a comment, and releases the stage claim — effectively abandoning the run. A human must then re-trigger the job after answering the question.
 
 The goal is to keep the agent running and route questions directly to Discord, so Claude can continue as soon as a human replies — no re-trigger needed.
 
@@ -55,13 +55,13 @@ An `INTERACTIVE_MODE` boolean build parameter in `minordomo-step/Jenkinsfile` co
 - **`INTERACTIVE_MODE=false` (default):** existing `claude -p --output-format json` behavior, unchanged. Log analysis scripts read from stdout as today.
 - **`INTERACTIVE_MODE=true`:** tmux-based invocation, Stop hook active, log analysis scripts read from transcript JSONL via `--transcript` flag.
 
-`minordomo-plan` is unaffected — it always uses the old invocation and calls log scripts with the existing interface.
+The planning agent (cloud session) is unaffected — it uses the old invocation and calls log scripts with the existing interface.
 
 ---
 
 ## Log Analysis Scripts
 
-`shared/check-run-errors.py` and `shared/report-token-usage.py` currently read `claude -p` JSON from stdin. Both are updated to accept a `--transcript <path>` flag that reads the Claude Code transcript JSONL instead. When `--transcript` is not passed, existing stdin behavior is preserved (backwards compatible for `minordomo-plan`).
+`shared/check-run-errors.py` and `shared/report-token-usage.py` currently read `claude -p` JSON from stdin. Both are updated to accept a `--transcript <path>` flag that reads the Claude Code transcript JSONL instead. When `--transcript` is not passed, existing stdin behavior is preserved.
 
 ---
 
@@ -109,14 +109,14 @@ Write `shared/claude-stop-hook.js`. The script:
 
 1. Parses hook JSON from stdin and reads the last assistant message from the transcript at `transcript_path`.
 2. If no `NEEDS_INPUT:` prefix: writes `"Confirmed, please proceed."` to stdout and exits code `2` (asyncRewake — Claude wakes and continues).
-3. If `NEEDS_INPUT:` prefix: calls `shared/apply-needs-input.sh` with the question text (existing needs-input flow — GH issue comment, beads reset, exit). This preserves today's blocked-agent behaviour as the Story 1 fallback.
+3. If `NEEDS_INPUT:` prefix: calls `shared/apply-needs-input.sh` with the question text (existing needs-input flow — GH issue comment, release stage claim, exit). This preserves today's blocked-agent behaviour as the Story 1 fallback.
 
 Update `shared/agent-settings.json` to add the Stop hook with `asyncRewake: true`, pointing to `shared/claude-stop-hook.js`. Update `minordomo-step/system-prompt.md` to describe the `NEEDS_INPUT:` convention and remove the instructions that directly invoke `apply-needs-input.sh` (the hook now handles that path).
 
 ### Acceptance Criteria
 
 - When Claude's last message has no `NEEDS_INPUT:` prefix, the hook exits immediately with `"Confirmed, please proceed."` and Claude continues.
-- When Claude's last message starts with `NEEDS_INPUT:`, the hook invokes `apply-needs-input.sh` and exits 0 (run ends, GH issue labelled, beads reset — same as today).
+- When Claude's last message starts with `NEEDS_INPUT:`, the hook invokes `apply-needs-input.sh` and exits 0 (run ends, GH issue labelled, stage claim released — same as today).
 - Hook script passes shellcheck. Manual test: run `claude-stop-hook.js` with a dummy transcript file and verify both branches.
 - `make test` passes.
 
@@ -132,7 +132,7 @@ Update `shared/agent-pipeline.Jenkinsfile` to call both scripts with `--transcri
 
 ### Acceptance Criteria
 
-- `minordomo-plan` pipeline (always `INTERACTIVE_MODE=false`) calls scripts with no new flags — no behaviour change.
+- The planning agent (cloud session) calls scripts with no new flags — no behaviour change.
 - `minordomo-step` with `INTERACTIVE_MODE=true` calls scripts with `--transcript`; scripts parse the transcript JSONL correctly.
 - Both scripts still accept stdin input when `--transcript` is absent.
 - `make test` passes.
@@ -192,4 +192,4 @@ Update `minordomo-step/Jenkinsfile` to inject both secrets as environment variab
 | tmux exit detection | Run `tmux new-session` synchronously (no `-d`); Jenkins `sh` step blocks naturally and exit code propagates. |
 | transcript_path in asyncRewake | Expected to be present (common input field for all hook events); verify early with a minimal logging hook before full implementation. |
 | Log capture | Read Claude Code's transcript JSONL via `--transcript` flag instead of capturing stdout; backwards-compatible with existing stdin mode. |
-| Existing needs-input calls | Story 1: hook calls `apply-needs-input.sh` as fallback. Story 2: replaced by Discord Q&A. `apply-needs-input.sh` kept for `minordomo-plan`. |
+| Existing needs-input calls | Story 1: hook calls `apply-needs-input.sh` as fallback. Story 2: replaced by Discord Q&A. `apply-needs-input.sh` kept for the planning agent. |
