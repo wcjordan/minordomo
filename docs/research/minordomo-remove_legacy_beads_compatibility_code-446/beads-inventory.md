@@ -60,3 +60,14 @@ claim and the stage may be implemented twice. `check-stage-pushed.sh` returns 2 
 
 `make test` runs 392 bats tests, all passing at a41306b. shellcheck 0.12.0 reports a new warning (SC2337) in
 `pre-bash-guard.sh`, unrelated to this epic; CI's version passes.
+
+## The Jenkins planner
+
+Added after wcjordan asked to delete it during plan review. `planning_mode` is `claude`, so it is not in use.
+
+- Only the Jenkins planner uses `minordomo-plan/Jenkinsfile`, `minordomo-plan/system-prompt.md`,
+  `planner-error-exit.sh` (which alone calls `post-gh-issue-comment.sh`), and the planning modes of
+  `agent-pipeline.Jenkinsfile`, `bootstrap.sh` and `setup-workspace.sh`.
+- `minordomo-plan/system-prompt-cloud.md` is fetched from `main` by the saved prompt of every routine, so its path is fixed.
+- Majordomo falls back to `jenkins` when `planning_mode` is unset, so the prompt and the config must change together.
+- `AGENT_ROLE` still matters after this: `pre-bash-guard.sh` blocks `git push` only when it is `worker`.
