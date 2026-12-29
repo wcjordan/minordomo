@@ -60,7 +60,7 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-plan" "minordomo-replace_beads-436"
+    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-steps" "minordomo-replace_beads-436"
     [ "$status" -eq 0 ]
     grep -q "EPIC_KEY=minordomo-replace_beads-436" "$TMP_DIR/curl_args"
 }
@@ -102,7 +102,7 @@ exit 0
 EOF
     chmod +x "$TMP_DIR/curl"
 
-    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-plan" "minordomo-replace_beads-436"
+    run "$REPO_ROOT/shared/jenkins-trigger.sh" "minordomo-steps" "minordomo-replace_beads-436"
     [ "$status" -eq 0 ]
     ! grep -q "START_STAGE_NUM" "$TMP_DIR/curl_args"
 }

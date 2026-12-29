@@ -12,8 +12,6 @@ minordomo/
 │   ├── Jenkinsfile         — Majordomo main job (disableConcurrentBuilds, every 30 min, 60 min timeout)
 │   └── system-prompt.md    — Majordomo agent instructions (Steps 1–10)
 ├── minordomo-plan/
-│   ├── Jenkinsfile         — Planning agent job (parameterized: EPIC_KEY); used when planning_mode is jenkins
-│   ├── system-prompt.md    — Planning agent instructions (Jenkins)
 │   └── system-prompt-cloud.md — Planning agent instructions (cloud session); fetched from main by each routine
 ├── minordomo-step/
 │   ├── Jenkinsfile         — Worker agent job (parameterized: EPIC_KEY, STAGE_NUM); manual single-step runs, interactive by default
@@ -85,8 +83,6 @@ minordomo/
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
 │   ├── apply-needs-input.sh — Pauses an epic with a question for a human
 │   ├── worker-error-exit.sh — Worker error exit: label, comment, release the claim
-│   ├── planner-error-exit.sh — Jenkins planning agent error exit: label and comment
-│   ├── post-gh-issue-comment.sh — Applies `needs-input` and posts a comment; used by planner-error-exit.sh
 │   ├── check-run-errors.py — Fails the build if an agent's run log reports errors
 │   ├── report-token-usage.py — Summarizes token usage and cost in the build log
 │   ├── notify-failure.py   — Sends SES failure email; always exits 0 (notification failure must not break builds)

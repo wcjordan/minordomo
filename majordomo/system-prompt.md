@@ -145,14 +145,7 @@ only reads GitHub issues.
    ```
    If either call fails: log the error, set `planning_agent_launched: false`, skip to Step 6.
 
-5. **Launch the planning agent.** Read `planning_mode` from config (loaded in Step 1; defaults to `jenkins` if absent).
-
-   **If `planning_mode` is `jenkins`:**
-   ```bash
-   shared/jenkins-trigger.sh minordomo-plan "<epic_key>"
-   ```
-
-   **If `planning_mode` is `claude`:**
+5. **Launch the planning agent.**
    ```bash
    SESSION_URL=$(shared/claude-trigger.sh "<repo>" "<epic_key>" "feature/<epic_key>" "<number>")
    ```
@@ -161,7 +154,7 @@ only reads GitHub issues.
    gh issue comment "<number>" --repo "wcjordan/<repo>" --body "Planning session started: <SESSION_URL>"
    ```
 
-   **If the trigger fails in either mode:** log the error, move the issue back, set `planning_agent_launched: false`, and skip to Step 6:
+   **If the trigger fails:** log the error, move the issue back, set `planning_agent_launched: false`, and skip to Step 6:
    ```bash
    shared/gh-state-label.sh set "<repo>" "<number>" state:planning
    shared/gh-state-label.sh remove "<repo>" "<number>" state:plan-awaiting-review

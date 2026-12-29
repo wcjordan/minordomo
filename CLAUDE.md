@@ -81,14 +81,6 @@ shared/apply-needs-input.sh "<repo>" "<issue_number>" "<beads_task_id_or_empty>"
 
 Pass "" for `beads_task_id` when the epic is GH-tracked (beads reset is skipped). Exits non-zero and logs to stderr identifying the failed step if the label, comment or beads reset fails; releasing the claim and the Discord message are best-effort.
 
-`shared/planner-error-exit.sh` encapsulates the two-step error exit for the Jenkins planning agent (apply `needs-input` and post GH comment + optionally reset beads task to open). Usage:
-
-```bash
-shared/planner-error-exit.sh "<beads_task_id_or_empty>" "<repo>" "<gh_issue_number>" "<comment_body>"
-```
-
-Pass "" for `beads_task_id` when the epic is GH-tracked. The label and comment are best-effort (failure is logged and execution continues); beads reset (when given) is required (failure causes non-zero exit).
-
 `shared/worker-error-exit.sh` is the worker's equivalent: it applies `needs-input`, posts a GH comment and releases the stage claim, all best-effort. Usage:
 
 ```bash
@@ -118,9 +110,6 @@ shared/worker-error-exit.sh "<repo>" "<issue_number>" "<comment_body>"
 Majordomo triggers sub-agents via `shared/jenkins-trigger.sh <job-name> <epic-key> [<stage-num>]`. The script reads `JENKINS_USERNAME`, `JENKINS_API_KEY`, `ROOT_DOMAIN`, and `BASE_BRANCH` from the environment and POSTs to the Jenkins `buildWithParameters` endpoint:
 
 ```bash
-# Planning agent
-shared/jenkins-trigger.sh minordomo-plan "<epic_key>"
-
 # Worker (multi-step; runs all stages in one Jenkins run)
 shared/jenkins-trigger.sh minordomo-steps "<epic_key>" "<start_stage_num>"
 ```
