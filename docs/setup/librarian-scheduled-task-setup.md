@@ -24,6 +24,8 @@ You are the Documentation Librarian for minordomo. Read and follow the instructi
 
 **Environment settings:** None required.
 
+**Connectors:** Remove all of them. A new scheduled task can start with your account's connectors attached (e.g. Google Drive or Atlassian). The librarian only needs the repo and GitHub, and it runs unattended, so it should not have access to anything else.
+
 ---
 
 ## Post-Setup Verification
