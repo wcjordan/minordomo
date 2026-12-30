@@ -5,7 +5,8 @@
 #   create <spec-file>  — append checklist from ## Stage N: headings; idempotent (skips if the
 #                         "## Implementation Stages" heading exists)
 #   tick <N>            — mark stage N (1-based) as [x] via PATCH
-#   get <N>             — exits 0 if stage N is checked, 1 if unchecked, 2 if N out of range
+#   get <N>             — exits 0 if stage N is checked, 1 if unchecked, 2 if N out of range,
+#                         3 if GitHub could not be read
 #   count               — print total number of checklist items
 #   first-unchecked     — print number of first unchecked stage, or nothing if all done
 # All read/write actions except create go through gh-verify-trusted-edit.sh (trust gate).
@@ -87,8 +88,12 @@ sys.stdout.write(''.join(lines))
         ;;
     get)
         N="${4:?Usage: gh-checklist.sh get <repo> <issue-number> <N>}"
-        "${SCRIPT_DIR}/gh-verify-trusted-edit.sh" "$REPO" "$ISSUE_NUMBER"
-        BODY=$(_fetch_body)
+        # gh-verify-trusted-edit.sh exits 2 if GitHub could not be read, which here means out of range.
+        VERIFY_STATUS=0
+        "${SCRIPT_DIR}/gh-verify-trusted-edit.sh" "$REPO" "$ISSUE_NUMBER" || VERIFY_STATUS=$?
+        [ "$VERIFY_STATUS" -ne 2 ] || exit 3
+        [ "$VERIFY_STATUS" -eq 0 ] || exit "$VERIFY_STATUS"
+        BODY=$(_fetch_body) || exit 3
         printf '%s\n' "$BODY" | python3 -c "${PARSE_PY}
 n = int(sys.argv[1])
 if not 1 <= n <= len(items):

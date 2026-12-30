@@ -56,6 +56,8 @@ Worker containers source `shared/bootstrap.sh` before invoking Claude, which run
 2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json` and installs the hooks in `~/.claude/hooks/`
 3. `shared/setup-workspace.sh` — clones the target repo and checks out the feature branch
 
+Every Jenkins `sh` step is a new shell, so the worker jobs' later steps source `shared/resume-workspace.sh` to get this environment back. GitHub App tokens expire after an hour, so the worker jobs bind `github-app` again (`withGitHubToken`) for each step that needs GitHub. Never bind it once around a whole job.
+
 Majordomo sources only the first two, directly from `majordomo/Jenkinsfile`. Cloud sessions use none of them.
 
 ---

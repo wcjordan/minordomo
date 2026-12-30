@@ -67,6 +67,12 @@ body() { gh_state '.chalk.issues["42"].body'; }
     checklist get 1; [ "$status" -eq 1 ]
     checklist get 9; [ "$status" -eq 2 ]
 }
+@test "get: 3 if GitHub cannot be read" {
+    with_body "$LIST"
+    printf '#!/bin/sh\nexit 1\n' > "$MOCKS/gh"
+    checklist get 1
+    [ "$status" -eq 3 ]
+}
 @test "count and first-unchecked" {
     with_body "$LIST"
     checklist count; [ "$output" = 3 ]
