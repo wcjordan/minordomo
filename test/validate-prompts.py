@@ -20,7 +20,6 @@ REPO_DIRS = (
 # Current Jenkins job names; flag anything else found in /job/<name>/ patterns
 VALID_JOB_NAMES = {
     "majordomo",
-    "minordomo-plan",
     "minordomo-step",
     "minordomo-container-builder",
 }

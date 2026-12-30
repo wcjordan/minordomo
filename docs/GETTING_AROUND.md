@@ -12,8 +12,6 @@ minordomo/
 │   ├── Jenkinsfile         — Majordomo main job (disableConcurrentBuilds, every 30 min, 60 min timeout)
 │   └── system-prompt.md    — Majordomo agent instructions (Steps 1–10)
 ├── minordomo-plan/
-│   ├── Jenkinsfile         — Planning agent job (parameterized: EPIC_KEY); used when planning_mode is jenkins
-│   ├── system-prompt.md    — Planning agent instructions (Jenkins)
 │   └── system-prompt-cloud.md — Planning agent instructions (cloud session); fetched from main by each routine
 ├── minordomo-step/
 │   ├── Jenkinsfile         — Worker agent job (parameterized: EPIC_KEY, STAGE_NUM); manual single-step runs, interactive by default
@@ -32,10 +30,11 @@ minordomo/
 │   ├── config.yaml         — Central config: planning mode, allowed users, projects, schedule, usage limits
 │   │
 │   │   # Agent setup and safety
-│   ├── bootstrap.sh        — Runs the three setup scripts below for planning and worker containers
+│   ├── bootstrap.sh        — Runs the three setup scripts below for worker containers
 │   ├── setup-env.sh        — Derives runtime env vars from Jenkins credentials
 │   ├── setup-claude.sh     — Deploys agent settings and hooks
 │   ├── setup-workspace.sh  — Clones repo, checks out feature/task branches
+│   ├── resume-workspace.sh — Restores the worker environment, with a fresh GitHub token, in later Jenkins steps
 │   ├── agent-settings.json — Claude permissions allowlist/denylist deployed into agent containers
 │   ├── .claude.json.example — Deployed as `~/.claude.json` in agent containers
 │   ├── pre-bash-guard.sh   — Secondary Bash safety hook (referenced by agent-settings.json)
@@ -43,7 +42,7 @@ minordomo/
 │   ├── generate-safety-rules.sh — Regenerates agent-settings.json's deny list and pre-bash-guard.sh from safety-rules.yaml
 │   │
 │   │   # Launching and running agents
-│   ├── agent-pipeline.Jenkinsfile — Pipeline shared by minordomo-plan and minordomo-step
+│   ├── agent-pipeline.Jenkinsfile — Pipeline for minordomo-step (worker agent job)
 │   ├── jenkins-trigger.sh  — Triggers a Jenkins job for an epic
 │   ├── claude-trigger.sh   — Starts a cloud planning session through a repo's routine
 │   ├── run-claude.sh       — Runs Claude interactively in a PTY, for minordomo-step
@@ -79,31 +78,18 @@ minordomo/
 │   ├── remove-planning-docs.sh — Deletes the spec and research docs from the feature branch
 │   ├── finalize-epic-pr.sh — Writes the epic PR's final title and description and marks it ready
 │   ├── check-epic-pr-merged.sh — Checks for a merged epic PR (currently unused; see epic-pr-state.sh)
+│   ├── check-stage-pushed.sh — Checks whether a stage's commit is on the feature branch; used by the sweep
 │   │
 │   │   # Error handling, reporting and notifications
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
 │   ├── apply-needs-input.sh — Pauses an epic with a question for a human
 │   ├── worker-error-exit.sh — Worker error exit: label, comment, release the claim
-│   ├── planner-error-exit.sh — Jenkins planning agent error exit: label and comment
-│   ├── post-gh-issue-comment.sh — Applies `needs-input` and posts a comment; used by planner-error-exit.sh
 │   ├── check-run-errors.py — Fails the build if an agent's run log reports errors
 │   ├── report-token-usage.py — Summarizes token usage and cost in the build log
 │   ├── notify-failure.py   — Sends SES failure email; always exits 0 (notification failure must not break builds)
 │   ├── notify-pr-discord.js — Sends a Discord message for each PR the run log reports as ready for review; always exits 0
 │   ├── discord-send.js     — Sends a single Discord message
 │   │
-│   │   # Legacy beads support, kept until all epics are tracked in GitHub
-│   ├── migrate-beads-epics.py — Migrates epics still in beads to GH issue tracking; run before Majordomo
-│   ├── beads-write.sh      — Wraps a `bd` write with a Dolt pull and push
-│   ├── get-story-key.sh    — Looks up the epic key, issue and repo of a bead
-│   ├── list-story-beads.sh — Lists open Story beads; used by the migration
-│   ├── check-pr-merged.sh  — Checks for a bead's merged PR; used by the sweep
-│   ├── check-stage-pushed.sh — Checks whether a stage's commit is on the feature branch; used by the sweep
-│   ├── create-stage-beads.py — No longer called; replaced by create-stage-checklist.py
-│   ├── check-bead-titles.py — No longer called
-│   ├── list-impl-tasks-ready.sh — No longer called; replaced by gh-list-impl-ready.sh
-│   ├── list-plan-beads.sh  — No longer called
-│   └── list-story-stage-tasks.sh — No longer called
 ├── test/
 │   ├── bats/               — Bats unit tests for shared shell scripts
 │   ├── fixtures/           — Test fixture data
@@ -152,7 +138,7 @@ The pipeline is fully operational. Key capabilities:
 | Idle skip | Majordomo only launches Claude when a GH issue or PR needs action |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when Majordomo marks an epic's PR ready for review, or when an agent in a Jenkins job needs input; `discord-webhook-url` Jenkins credential required |
-| Cloud planning agent | Majordomo can start a Claude Code cloud session instead of a Jenkins job; controlled by `planning_mode` in `shared/config.yaml` |
+| Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |
 | Stale task sweep | Every 4 hours, releases stage claims more than 12 hours old, left behind by Jenkins crashes |
 | Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 

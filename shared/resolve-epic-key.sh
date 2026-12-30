@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the epic key of a GH issue. The key must not change during an epic's life, because branches
 # and spec paths are named after it, so an existing key always wins over one derived from the title.
-# 1. "epic-key:<key>" label: epics migrated from beads keep their Story bead ID as the key
+# 1. "epic-key:<key>" label: an epic whose key was not derived from its title keeps its original key
 # 2. An existing feature/<repo>-<slug>-<issue-number> branch: the issue may have been renamed since
 # 3. Otherwise a new key derived from the title by gh-epic-key.sh
 # Usage: resolve-epic-key.sh <repo> <issue-number>

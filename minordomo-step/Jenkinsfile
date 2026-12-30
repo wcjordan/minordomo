@@ -10,7 +10,6 @@ spec:
 """) {
     node(POD_LABEL) {
         checkout scm
-        AGENT_MODE = 'worker'
         load 'shared/agent-pipeline.Jenkinsfile'
     }
 }

@@ -15,54 +15,6 @@ teardown() {
 }
 
 # ---------------------------------------------------------------------------
-# beads_task_id_by_title
-# ---------------------------------------------------------------------------
-
-@test "beads_task_id_by_title: returns empty when title not found" {
-    cat > "$TMP_DIR/bd" << 'EOF'
-#!/usr/bin/env bash
-echo '[]'
-EOF
-    chmod +x "$TMP_DIR/bd"
-
-    run bash -c "source '$REPO_ROOT/shared/pipeline-helpers.sh'; beads_task_id_by_title 'Nonexistent Title'"
-    [ "$status" -eq 0 ]
-    [ -z "$output" ]
-}
-
-@test "beads_task_id_by_title: finds open task by exact title" {
-    cat > "$TMP_DIR/bd" << 'EOF'
-#!/usr/bin/env bash
-if [[ "$*" == *"in_progress"* ]]; then
-    echo '[]'
-else
-    echo '[{"id": "task-open-1", "title": "My Task Title", "status": "open"}]'
-fi
-EOF
-    chmod +x "$TMP_DIR/bd"
-
-    run bash -c "source '$REPO_ROOT/shared/pipeline-helpers.sh'; beads_task_id_by_title 'My Task Title'"
-    [ "$status" -eq 0 ]
-    [ "$output" = "task-open-1" ]
-}
-
-@test "beads_task_id_by_title: finds in_progress task by exact title" {
-    cat > "$TMP_DIR/bd" << 'EOF'
-#!/usr/bin/env bash
-if [[ "$*" == *"in_progress"* ]]; then
-    echo '[{"id": "task-inprog-2", "title": "My Task Title", "status": "in_progress"}]'
-else
-    echo '[]'
-fi
-EOF
-    chmod +x "$TMP_DIR/bd"
-
-    run bash -c "source '$REPO_ROOT/shared/pipeline-helpers.sh'; beads_task_id_by_title 'My Task Title'"
-    [ "$status" -eq 0 ]
-    [ "$output" = "task-inprog-2" ]
-}
-
-# ---------------------------------------------------------------------------
 # has_needs_input
 # ---------------------------------------------------------------------------
 

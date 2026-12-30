@@ -1,20 +1,28 @@
-// Shared agent pipeline. AGENT_MODE must be set by the caller ('planning' or 'worker').
+// Shared worker pipeline for the single-stage job (minordomo-step).
+//
+// GitHub App tokens expire after an hour, and Jenkins only guarantees about 45 minutes when it binds
+// one. So the token is bound separately for each part of the run, never once around the whole job.
 def GAR_HOST = 'us-east4-docker.pkg.dev'
 def GAR_REPO = "${GAR_HOST}/${env.GCP_PROJECT}/default-gar"
 
-def agentStageName  = (AGENT_MODE == 'planning') ? 'Planning Agent' : 'Worker'
-def agentPromptPath = (AGENT_MODE == 'planning') ? '../minordomo-plan/system-prompt.md'
-                                                  : '../minordomo-step/system-prompt.md'
+def agentStageName  = 'Worker'
+def agentPromptPath = '../minordomo-step/system-prompt.md'
 
 properties([parameters([
-    string(name: 'EPIC_KEY', description: 'Epic key for this pipeline run (planning agent and worker)', trim: true),
-    string(name: 'STAGE_NUM', description: 'Stage number to run (worker only; single-stage job)', trim: true),
-    string(name: 'BEADS_TASK_ID', description: 'Beads task ID for this pipeline run (legacy; superseded by EPIC_KEY)', trim: true),
-    booleanParam(name: 'INTERACTIVE_MODE', defaultValue: true, description: 'Run worker interactively (worker stage only)')
+    string(name: 'EPIC_KEY', description: 'Epic key for this pipeline run', trim: true),
+    string(name: 'STAGE_NUM', description: 'Stage number to run (single-stage job)', trim: true),
+    booleanParam(name: 'INTERACTIVE_MODE', defaultValue: true, description: 'Run worker interactively')
 ])])
 
-def isInteractiveWorker = (AGENT_MODE == 'worker' && params.INTERACTIVE_MODE)
+def isInteractiveWorker = params.INTERACTIVE_MODE
 env.INTERACTIVE_MODE = isInteractiveWorker ? 'true' : 'false'
+
+// Binds a fresh GitHub App token. Wrap single sh steps in it; resume-workspace.sh exports GH_TOKEN from it.
+def withGitHubToken(Closure body) {
+    withCredentials([usernamePassword(credentialsId: 'github-app', usernameVariable: 'GH_APP_USR', passwordVariable: 'GH_APP_PSW')]) {
+        body()
+    }
+}
 
 def workerPodYaml = """
 apiVersion: v1
@@ -44,71 +52,78 @@ timestamps {
                     def stageBody = {
                         withCredentials([
                             string(credentialsId: 'claude-code-oauth-token', variable: 'CLAUDE_CODE_OAUTH_TOKEN'),
-                            usernamePassword(credentialsId: 'github-app',   usernameVariable: 'GH_APP_USR',    passwordVariable: 'GH_APP_PSW'),
                         ]) {
                             checkout scm
                             container('worker') {
                                 script {
                                     withCredentials([string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK_URL')]) {
+                                        int workerExit = 0
+                                        withEnv(["START_STAGE_NUM=${params.STAGE_NUM ?: ''}", "AGENT_PROMPT_PATH=${agentPromptPath}"]) {
+                                            withGitHubToken {
+                                                sh '''
+                                                    set -euo pipefail
+                                                    source shared/bootstrap.sh
+                                                    git rev-parse HEAD > /tmp/stage-base-sha.txt
+                                                '''
+                                            }
+
+                                            withGitHubToken {
+                                                if (isInteractiveWorker) {
+                                                    workerExit = sh(returnStatus: true, script: '''
+                                                        set -euo pipefail
+                                                        source shared/resume-workspace.sh
+
+                                                        CLAUDE_EXIT=0
+                                                        cat "$AGENT_PROMPT_PATH" > /tmp/system-prompt.md
+                                                        bash ../shared/run-claude.sh || CLAUDE_EXIT=$?
+
+                                                        TRANSCRIPT_PATH=$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
+                                                        python3 "$SHARED/report-token-usage.py" --transcript "$TRANSCRIPT_PATH" 2>&1 | tee /tmp/prompt-output.txt || true
+                                                        exit $CLAUDE_EXIT
+                                                    ''')
+                                                } else {
+                                                    workerExit = sh(returnStatus: true, script: '''
+                                                        set -euo pipefail
+                                                        source shared/resume-workspace.sh
+
+                                                        CLAUDE_EXIT=0
+                                                        claude -p "$(cat "$AGENT_PROMPT_PATH")" --output-format json \\
+                                                            > /tmp/claude-output.json || CLAUDE_EXIT=$?
+
+                                                        python3 "$SHARED/report-token-usage.py" /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
+                                                        exit $CLAUDE_EXIT
+                                                    ''')
+                                                }
+                                            }
+
+                                            // Publish the stage: commit on the feature branch, epic PR, tick checklist.
+                                            // The worker may have outlived its token, so publish with a new one.
+                                            if (workerExit == 0) {
+                                                withGitHubToken {
+                                                    workerExit = sh(returnStatus: true, script: '''
+                                                        set -euo pipefail
+                                                        source shared/resume-workspace.sh
+
+                                                        PUBLISH_EXIT=0
+                                                        "$SHARED/publish-stage.sh" "$(cat /tmp/stage-base-sha.txt)" /tmp/prompt-output.txt \\
+                                                            > /tmp/publish-output.txt || PUBLISH_EXIT=$?
+                                                        cat /tmp/publish-output.txt >> /tmp/prompt-output.txt
+                                                        exit $PUBLISH_EXIT
+                                                    ''')
+                                                }
+                                            }
+                                        }
+
+                                        // Notify before the error checks so a failed push or a run with errors still announces opened PRs.
+                                        sh 'node shared/notify-pr-discord.js /tmp/prompt-output.txt || true'
                                         if (isInteractiveWorker) {
-                                            sh """
-                                                set -euo pipefail
-                                                export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
-                                                export START_STAGE_NUM="${params.STAGE_NUM ?: ''}"
-
-                                                source shared/bootstrap.sh worker
-
-                                                STAGE_BASE_SHA=\$(git rev-parse HEAD)
-                                                CLAUDE_EXIT=0
-                                                cat '${agentPromptPath}' > /tmp/system-prompt.md
-                                                bash ../shared/run-claude.sh || CLAUDE_EXIT=\$?
-
-                                                cd ../
-                                                # Report and notify before the error check so a failed push
-                                                # or a run with errors still announces opened PRs.
-                                                TRANSCRIPT_PATH=\$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
-                                                python3 shared/report-token-usage.py --transcript "\$TRANSCRIPT_PATH" 2>&1 | tee /tmp/prompt-output.txt || true
-                                                # Publish the stage: commit on the feature branch, epic PR, tick checklist.
-                                                if [[ \$CLAUDE_EXIT -eq 0 ]]; then
-                                                    (cd "\$REPO" && "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" /tmp/prompt-output.txt) \\
-                                                        > /tmp/publish-output.txt || CLAUDE_EXIT=\$?
-                                                    cat /tmp/publish-output.txt >> /tmp/prompt-output.txt
-                                                fi
-                                                DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
-
-                                                python3 shared/check-run-errors.py --transcript "\$TRANSCRIPT_PATH" /tmp/prompt-output.txt
-                                                exit \$CLAUDE_EXIT
-                                            """
-                                        } else {
-                                            sh """
-                                                set -euo pipefail
-                                                export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
-                                                export START_STAGE_NUM="${params.STAGE_NUM ?: ''}"
-
-                                                source shared/bootstrap.sh ${AGENT_MODE}
-
-                                                STAGE_BASE_SHA=\$(git rev-parse HEAD)
-                                                CLAUDE_EXIT=0
-                                                claude -p "\$(cat ${agentPromptPath})" --output-format json \\
-                                                > /tmp/claude-output.json || CLAUDE_EXIT=\$?
-
-                                                cd ../
-                                                # Report and notify before the error check so a failed push
-                                                # still announces opened PRs.
-                                                python3 shared/report-token-usage.py /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
-                                                # Publish the stage: commit on the feature branch, epic PR, tick checklist.
-                                                if [[ "${AGENT_MODE}" == "worker" && \$CLAUDE_EXIT -eq 0 ]]; then
-                                                    (cd "\$REPO" && "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" /tmp/prompt-output.txt) \\
-                                                        > /tmp/publish-output.txt || CLAUDE_EXIT=\$?
-                                                    cat /tmp/publish-output.txt >> /tmp/prompt-output.txt
-                                                fi
-                                                DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js /tmp/prompt-output.txt || true
-
-                                                if [[ "${AGENT_MODE}" == "planning" ]]; then
-                                                    bd dolt pull && bd dolt push
-                                                fi
-                                                exit \$CLAUDE_EXIT
-                                            """
+                                            sh '''
+                                                TRANSCRIPT_PATH=$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
+                                                python3 shared/check-run-errors.py --transcript "$TRANSCRIPT_PATH" /tmp/prompt-output.txt
+                                            '''
+                                        }
+                                        if (workerExit != 0) {
+                                            error("worker job failed with exit code ${workerExit}")
                                         }
                                     }
                                 }

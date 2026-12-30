@@ -35,12 +35,6 @@ RUN script --version \
 # Install to /usr/local/bin so it's available to all users without a HOME-relative PATH
 RUN curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh
 
-# beads CLI (bd) — agent task coordination; pin to a specific version
-RUN BEADS_VERSION=1.0.4 \
-    && curl -fsSL "https://github.com/gastownhall/beads/releases/download/v${BEADS_VERSION}/beads_${BEADS_VERSION}_linux_amd64.tar.gz" \
-        | tar -xz -C /usr/local/bin bd \
-    && bd --version
-
 # discord.js — used by shared/notify-pr-discord.js for PR notifications
 RUN mkdir -p /opt/discord-notify && \
     printf '{"name":"discord-notify","version":"1.0.0","dependencies":{"discord.js":"^14.16.3"}}' \

@@ -35,8 +35,7 @@ for issue in issues:
         result['skipped_author'] += 1
     elif labels & {'backlog', 'skip'}:
         result['skipped_label'].append(issue['number'])
-    elif labels & {'pipeline-ingested', 'beads-ingested'}:
-        # beads-ingested: tracked in beads; migrate-beads-epics.py moves it to GitHub tracking.
+    elif labels & {'pipeline-ingested'}:
         result['skipped_ingested'] += 1
     else:
         result['issues'].append(issue)

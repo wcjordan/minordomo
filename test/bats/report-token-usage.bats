@@ -124,5 +124,5 @@ setup() {
 @test "--transcript: prints last assistant text content" {
     run python3 "$REPO_ROOT/shared/report-token-usage.py" --transcript "$REPO_ROOT/test/fixtures/claude-transcript-success.jsonl"
     [ "$status" -eq 0 ]
-    echo "$output" | grep -q "I'll start by reading the beads task"
+    echo "$output" | grep -q "I'll start by reading the spec doc"
 }

@@ -29,7 +29,7 @@ using an Implementation Stages checklist in the issue body.
 | `state:awaiting-final-review` | All stages pushed; feature PR needs finalizing/review |
 | `needs-input` | The planning agent has questions, or an agent hit a blocker; paused until a human answers and removes the label |
 | `state:blocked-untrusted-edit` | The issue body was last edited by someone not in `allowed_gh_users`; paused until an allowed user removes the label |
-| `epic-key:<key>` | The epic key of an issue migrated from beads |
+| `epic-key:<key>` | An explicit epic key set when the key was not derived from the issue title |
 | `P0`–`P4` | Priority (`P0` is highest); `P2` is applied at ingestion if none is set |
 | `backlog`, `skip` | Majordomo ignores the issue |
 

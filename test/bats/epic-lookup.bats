@@ -31,7 +31,7 @@ plan() { run "$REPO_ROOT/shared/plan-pr-state.sh" chalk "$1"; }
     [ "$status" -ne 0 ]; [[ "$output" != *new_title* ]]
 }
 
-@test "plan PR: merged, also from a branch named after a bead" { plan chalk-ab1; [ "$output" = merged ]; }
+@test "plan PR: merged, from a task/ branch" { plan chalk-ab1; [ "$output" = merged ]; }
 @test "plan PR: open" { plan open-1; [ "$output" = open ]; }
 @test "plan PR: closed unmerged, or merged from a non-task branch, is none" { plan closed-1; [ "$output" = none ]; }
 @test "plan PR: GitHub failure is an error, not none" { GH_FAIL=pulls plan open-1; [ "$status" -ne 0 ]; }

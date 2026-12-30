@@ -14,7 +14,7 @@ case "$*" in
     "pr list "*) echo "$PR_LIST" ;;
     "pr create "*) echo "https://new" ;;
     *"/contents/"*) exit 1 ;;
-    *"/commits?"*) [ -z "${API_ERR:-}" ] || { echo "$API_ERR" >&2; exit 1; }; printf 'Add a\n\nBeads-Task: mdm-1.1\n' ;;
+    *"/commits?"*) [ -z "${API_ERR:-}" ] || { echo "$API_ERR" >&2; exit 1; }; printf 'Add a\n\nEpic-Stage: mdm-1/1\n' ;;
 esac
 MOCK
     chmod +x "$BATS_TEST_TMPDIR/mocks/gh"
@@ -45,16 +45,16 @@ finalize() { run "$REPO_ROOT/shared/finalize-epic-pr.sh" myrepo main mdm-1 "Add 
     [ "$status" -eq 1 ]
 }
 
-@test "check-stage-pushed: matches the whole task ID only" {
-    run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 mdm-1.1
+@test "check-stage-pushed: matches the whole stage number only (stage 1 does not match stage 11)" {
+    run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 1
     [ "$status" -eq 0 ]
-    run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 mdm-1
+    run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 11
     [ "$status" -eq 1 ]
 }
 
 @test "check-stage-pushed: missing branch is 'not pushed'; other errors are reported" {
-    API_ERR="gh: Not Found (HTTP 404)" run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 mdm-1.1
+    API_ERR="gh: Not Found (HTTP 404)" run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 1
     [ "$status" -eq 1 ]
-    API_ERR="gh: Bad Gateway (HTTP 502)" run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 mdm-1.1
+    API_ERR="gh: Bad Gateway (HTTP 502)" run "$REPO_ROOT/shared/check-stage-pushed.sh" myrepo mdm-1 1
     [ "$status" -eq 2 ]
 }

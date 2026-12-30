@@ -22,6 +22,10 @@ git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
     commit --allow-empty -m "Initial commit" -q
 git -C "$INIT" push origin HEAD:main -q
 
+# Pre-create the feature branch on the remote
+git -C "$INIT" checkout -b "feature/minordomo-test_feature-1" -q
+git -C "$INIT" push origin feature/minordomo-test_feature-1 -q
+
 # ---------------------------------------------------------------------------
 # Mock binaries
 # ---------------------------------------------------------------------------
@@ -47,31 +51,6 @@ exit 0
 MOCK
 chmod +x "$MOCKS/claude"
 
-cat > "$MOCKS/bd" << 'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-  show)
-    # Return a task or parent bead; detect by arg
-    BEADS_ID="${2:-}"
-    if echo "$BEADS_ID" | grep -qE '\.[0-9]+$'; then
-      # Stage/Plan task (has dot suffix) — parent is the base ID
-      PARENT=$(echo "$BEADS_ID" | sed 's/\.[0-9]*$//')
-      echo "[{\"id\": \"$BEADS_ID\", \"title\": \"Stage 1: Test stage\", \"description\": null, \"status\": \"in_progress\", \"priority\": 2, \"parent\": \"$PARENT\"}]"
-    else
-      # Story/Parent bead
-      echo "[{\"id\": \"$BEADS_ID\", \"title\": \"Story: Test feature\", \"description\": \"GH Issue: https://github.com/wcjordan/minordomo/issues/1\", \"status\": \"in_progress\", \"priority\": 2, \"parent\": null}]"
-    fi
-    ;;
-  list)
-    echo "[]"
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-MOCK
-chmod +x "$MOCKS/bd"
-
 export PATH="$MOCKS:$PATH"
 
 # ---------------------------------------------------------------------------
@@ -79,7 +58,8 @@ export PATH="$MOCKS:$PATH"
 # ---------------------------------------------------------------------------
 export ROOT_DOMAIN="test.example.com"
 export GH_APP_PSW="gh-fake-token"
-export BEADS_TASK_ID="minordomo-100.1"
+export EPIC_KEY="minordomo-test_feature-1"
+export START_STAGE_NUM="1"
 export HOME="$WORK/home"
 mkdir -p "$HOME"
 
@@ -106,21 +86,23 @@ source shared/setup-claude.sh
     && pass "claude-stop-hook.js installed" || fail "claude-stop-hook.js missing"
 
 # ---------------------------------------------------------------------------
-# Step 3: setup-workspace.sh (planning mode)
+# Step 3: setup-workspace.sh (worker mode)
 # ---------------------------------------------------------------------------
-echo "--- setup-workspace.sh (planning) ---"
+echo "--- setup-workspace.sh (worker) ---"
 WSDIR="$WORK/workspace"
 mkdir -p "$WSDIR/shared"
 cp "$REPO_ROOT/shared/config.yaml" "$WSDIR/shared/config.yaml"
 cd "$WSDIR"
 
-source "$REPO_ROOT/shared/setup-workspace.sh" planning
+source "$REPO_ROOT/shared/setup-workspace.sh"
 [ "$REPO" = "minordomo" ] \
     && pass "REPO=$REPO"               || fail "unexpected REPO: $REPO"
-[ "$EPIC_KEY" = "minordomo-100" ] \
+[ "$EPIC_KEY" = "minordomo-test_feature-1" ] \
     && pass "EPIC_KEY=$EPIC_KEY"       || fail "unexpected EPIC_KEY: $EPIC_KEY"
-[[ "$(git branch --show-current)" == task/* ]] \
-    && pass "on task branch"           || fail "not on task branch: $(git branch --show-current)"
+[ "$AGENT_ROLE" = "worker" ] \
+    && pass "AGENT_ROLE=$AGENT_ROLE"   || fail "unexpected AGENT_ROLE: $AGENT_ROLE"
+[ "$(git branch --show-current)" = "feature/minordomo-test_feature-1" ] \
+    && pass "on feature branch"        || fail "not on feature branch: $(git branch --show-current)"
 
 echo ""
 echo "All checks passed."

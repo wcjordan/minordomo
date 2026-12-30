@@ -48,7 +48,8 @@ fail() {
 python3 "${SCRIPT_DIR}/check-run-errors.py" "$REPORT_FILE" \
     || fail "worker reported a failure for ${EPIC_KEY}/${STAGE_NUM}; stage not published"
 
-# Verify the stage is not already ticked (exit code from gh-checklist.sh get: 0=checked, 1=unchecked, 2=range error)
+# Verify the stage is not already ticked (exit code from gh-checklist.sh get: 0=checked, 1=unchecked,
+# 2=range error, 3=GitHub could not be read)
 _CHECKLIST_STATUS=0
 "${SCRIPT_DIR}/gh-checklist.sh" get "$REPO" "$GH_ISSUE_NUMBER" "$STAGE_NUM" && _CHECKLIST_STATUS=0 \
     || _CHECKLIST_STATUS=$?
@@ -58,6 +59,8 @@ if [ "$_CHECKLIST_STATUS" -eq 0 ]; then
     exit 0
 elif [ "$_CHECKLIST_STATUS" -eq 2 ]; then
     fail "stage ${STAGE_NUM} is out of range for ${EPIC_KEY} checklist"
+elif [ "$_CHECKLIST_STATUS" -ne 1 ]; then
+    fail "could not read the ${EPIC_KEY} checklist from GitHub; stage ${STAGE_NUM} not published"
 fi
 # _CHECKLIST_STATUS=1: stage is unchecked (expected)
 
@@ -109,8 +112,14 @@ PR_URL=$("${SCRIPT_DIR}/ensure-epic-pr.sh" "$REPO" "$BASE_BRANCH" "$EPIC_KEY" "$
 "${SCRIPT_DIR}/gh-checklist.sh" tick "$REPO" "$GH_ISSUE_NUMBER" "$STAGE_NUM" >&2 \
     || fail "pushed ${EPIC_KEY}/${STAGE_NUM} but could not tick the checklist"
 
-# Check if all stages are now done.
-FIRST_UNCHECKED=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$REPO" "$GH_ISSUE_NUMBER" 2>/dev/null) || FIRST_UNCHECKED=""
+# Check if all stages are now done. An empty result means yes, so a failed read must not look like one.
+if ! FIRST_UNCHECKED=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$REPO" "$GH_ISSUE_NUMBER"); then
+    # Nothing else moves a finished epic on, so if this may be the last stage a human has to know.
+    [ -n "$MORE_STAGES" ] \
+        || fail "published ${EPIC_KEY}/${STAGE_NUM} but could not check whether all stages are done; if they are, replace state:implementing with state:awaiting-final-review"
+    echo "publish-stage: WARNING: could not read the checklist of ${EPIC_KEY} after ticking stage ${STAGE_NUM}" >&2
+    FIRST_UNCHECKED="unknown"
+fi
 
 if [ -z "$FIRST_UNCHECKED" ]; then
     # All stages done — transition to awaiting-final-review.

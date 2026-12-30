@@ -207,43 +207,6 @@ guard() {
 }
 
 # ---------------------------------------------------------------------------
-# bd close guard: blocked in worker/planning context, allowed otherwise
-# ---------------------------------------------------------------------------
-
-@test "blocks bd close when AGENT_ROLE=worker" {
-    export AGENT_ROLE=worker
-    run guard "bd close minordomo-123"
-    unset AGENT_ROLE
-    [ "$status" -eq 2 ]
-}
-
-@test "blocks bd close when AGENT_ROLE=planning" {
-    export AGENT_ROLE=planning
-    run guard "bd close minordomo-123"
-    unset AGENT_ROLE
-    [ "$status" -eq 2 ]
-}
-
-@test "allows bd close when AGENT_ROLE is unset" {
-    unset AGENT_ROLE
-    run guard "bd close minordomo-123"
-    [ "$status" -eq 0 ]
-}
-
-@test "blocks beads-write.sh close when AGENT_ROLE=worker" {
-    export AGENT_ROLE=worker
-    run guard "shared/beads-write.sh close minordomo-123"
-    unset AGENT_ROLE
-    [ "$status" -eq 2 ]
-}
-
-@test "allows beads-write.sh close when AGENT_ROLE is unset" {
-    unset AGENT_ROLE
-    run guard "shared/beads-write.sh close minordomo-123"
-    [ "$status" -eq 0 ]
-}
-
-# ---------------------------------------------------------------------------
 # git push guard: blocked for workers only; the Jenkins job publishes their stage
 # ---------------------------------------------------------------------------
 
@@ -253,18 +216,18 @@ guard() {
     [ "$status" -eq 2 ]
 }
 
-@test "allows push-partial-work.sh when AGENT_ROLE=worker, and git push when AGENT_ROLE=planning" {
+@test "allows push-partial-work.sh when AGENT_ROLE=worker, and git push when AGENT_ROLE is unset" {
     export AGENT_ROLE=worker
     run bash -c 'echo "{\"tool_input\": {\"command\": \"/ws/shared/push-partial-work.sh wip\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh"
     [ "$status" -eq 0 ]
-    export AGENT_ROLE=planning
+    unset AGENT_ROLE
     run bash -c 'echo "{\"tool_input\": {\"command\": \"git push origin task/x\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh"
     [ "$status" -eq 0 ]
 }
 
 @test "allows the cleanup commands Majordomo's prompt uses" {
     local cmd
-    for cmd in "shared/remove-planning-docs.sh /tmp/spinoff-x x" "git -C /tmp/spinoff-x push origin feature/x" "shared/beads-write.sh close x.0"; do
+    for cmd in "shared/remove-planning-docs.sh /tmp/spinoff-x x" "git -C /tmp/spinoff-x push origin feature/x"; do
         run bash -c 'echo "{\"tool_input\": {\"command\": \"$1\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh" "$cmd"
         [ "$status" -eq 0 ]
     done
