@@ -36,8 +36,9 @@ Repeat the following steps for each of the four repos.
 4. **Trigger:** Select **API only** (no schedule, no GitHub event trigger).
 5. **Repository:** Select `wcjordan/<repo>` (e.g. `wcjordan/chalk`).
 6. **Environment:** Use the default environment. Add `GH_TOKEN` if it is not auto-provided by the GitHub connection.
-7. Click **Create**.
-8. In the **API token** dialog that appears immediately after creation, copy:
+7. **Connectors:** Remove all of them. A new routine can start with your account's connectors attached (e.g. Google Drive or Atlassian). The planner only needs the repo and GitHub, and it reads issue comments that anyone can post on public repos, so it should not have access to anything else.
+8. Click **Create**.
+9. In the **API token** dialog that appears immediately after creation, copy:
    - The **fire URL** (e.g. `https://api.anthropic.com/v1/claude_code/routines/trig_01.../fire`)
    - The **bearer token** (e.g. `sk-ant-oat01-...`)
 
