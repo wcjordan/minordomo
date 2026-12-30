@@ -40,6 +40,10 @@ Before each Majordomo run, `shared/requeue-planning.sh` returns an issue to `sta
 ended without a plan PR: either it asked questions, or it started over 12 hours ago and probably crashed. The issue
 is planned again once `needs-input` is removed.
 
+`shared/advance-finished-epics.sh` also runs then. It moves an epic to `state:awaiting-final-review` if all its stages
+are ticked but it is still `state:implementing`, because the worker job died or could not change the label. Epics with
+a `stage-in-progress` claim or `needs-input` are left alone.
+
 ---
 
 ## Branching Model

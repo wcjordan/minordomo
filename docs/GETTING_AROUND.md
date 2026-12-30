@@ -67,6 +67,7 @@ minordomo/
 │   ├── gh-verify-trusted-edit.sh — Pauses an epic if an untrusted user last edited the issue body
 │   ├── resolve-epic-key.sh — Prints an issue's epic key; reuses an existing key if there is one
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
+│   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; run before Majordomo
 │   ├── sweep-stale-tasks.sh — Releases stale stage claims; run by minordomo-sweep
 │   │
 │   │   # Branches and PRs
