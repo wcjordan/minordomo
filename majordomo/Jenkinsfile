@@ -85,6 +85,9 @@ pipeline {
                         # in the build description; whatever could not be handled is retried on the next run.
                         shared/requeue-planning.sh 2>&1 | tee -a /tmp/pre-run-output.txt || true
 
+                        # Move finished epics that a crashed worker job left in state:implementing on to final review.
+                        shared/advance-finished-epics.sh 2>&1 | tee -a /tmp/pre-run-output.txt || true
+
                         # Skip launching claude when no step has anything to act on.
                         # Fails open: if something can't be checked, claude runs and reports it.
                         WORK_EXIT=0

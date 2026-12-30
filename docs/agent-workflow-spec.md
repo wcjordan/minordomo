@@ -48,7 +48,7 @@ GitHub Issues are the pipeline's state store: `state:` labels hold each epic's s
 
 ### Stale Task Sweep
 
-A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. If the feature branch's commits cannot be read, the claim is kept and an error is logged. Comment failures are logged but do not block the release. The job exits 0 even when some issues encounter errors (partial success is better than aborting the sweep).
+A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. If that was the last stage, `shared/advance-finished-epics.sh`, which runs before each Majordomo run, then moves the epic to `state:awaiting-final-review`. If the feature branch's commits cannot be read, the claim is kept and an error is logged. Comment failures are logged but do not block the release. The job exits 0 even when some issues encounter errors (partial success is better than aborting the sweep).
 
 ### Documentation Librarian
 

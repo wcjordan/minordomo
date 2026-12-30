@@ -131,6 +131,16 @@ MOCK
     echo "$output" | grep -q "GH sweep: released 1 stale claim(s)"
 }
 
+@test "GH sweep: all stages already ticked — comment says final review, not re-queue" {
+    _gh_mock_body stale ""
+    sed -i.bak -e 's/- \[ \] Stage 1/- [x] Stage 1/' -e "s|touch \"$MOCKS/gh-comment-posted\"|echo \"\$*\" > \"$MOCKS/gh-comment-posted\"|" "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    grep -q "move it to final review" "$MOCKS/gh-comment-posted"
+    ! grep -q "re-queue" "$MOCKS/gh-comment-posted"
+}
+
 # ---------------------------------------------------------------------------
 # GH sweep: stage already published — ticks checklist and releases claim
 # ---------------------------------------------------------------------------

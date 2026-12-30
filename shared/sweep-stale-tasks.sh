@@ -91,7 +91,13 @@ print('yes' if age > 12 else 'no')
         # An open feature PR says nothing about this claim: the epic's draft PR stays open from
         # the first stage to the last.
         STAGE_NUM=""
-        STAGE_NUM=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$repo" "$issue_number" 2>/dev/null) || STAGE_NUM=""
+        next_step="Majordomo will re-queue it on the next run."
+        if STAGE_NUM=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$repo" "$issue_number" 2>/dev/null); then
+            # Nothing unchecked: advance-finished-epics.sh moves the epic on once the claim is released.
+            [ -n "$STAGE_NUM" ] || next_step="All stages are done, so Majordomo will move it to final review on the next run."
+        else
+            STAGE_NUM=""
+        fi
 
         utc_ts=""
         utc_ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -114,7 +120,7 @@ print('yes' if age > 12 else 'no')
             # pushed_exit=1: stage not yet published, fall through to release
         fi
 
-        local_comment_body="Sweep job released the \`stage-in-progress\` claim on this issue at \`${utc_ts}\`. The stage had been claimed for more than 12 hours — likely due to a Jenkins container crash. Majordomo will re-queue it on the next run."
+        local_comment_body="Sweep job released the \`stage-in-progress\` claim on this issue at \`${utc_ts}\`. The stage had been claimed for more than 12 hours — likely due to a Jenkins container crash. ${next_step}"
         gh issue comment "$issue_number" \
             --repo "wcjordan/${repo}" \
             --body "$local_comment_body" 2>/dev/null || {
