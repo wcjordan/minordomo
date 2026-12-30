@@ -193,3 +193,24 @@ MOCK
     [ "$status" -ne 0 ]
     [[ "$output" == *"ERROR: EPIC_KEY is not set"* ]]
 }
+
+@test "resume-workspace.sh restores the environment in a new shell, with the token bound now" {
+    local work="$BATS_TEST_TMPDIR/pre"
+    git clone "$REMOTE" "$work" -q
+    git -C "$work" checkout -b "feature/minordomo-test_feature-1" -q
+    git -C "$work" push origin feature/minordomo-test_feature-1 -q
+    cp "$REPO_ROOT/shared/setup-env.sh" shared/
+
+    GH_TOKEN=old-token bash -c "source '$REPO_ROOT/shared/setup-workspace.sh'"
+    run grep -E "old-token|STAGE_NUM" .worker-env.sh
+    [ "$status" -eq 1 ]
+
+    run env -u EPIC_KEY -u START_STAGE_NUM GH_APP_PSW=new-token STAGE_NUM=5 bash -c "
+        source '$REPO_ROOT/shared/resume-workspace.sh' &&
+        echo \"\$REPO \$EPIC_KEY \$GH_ISSUE_NUMBER \$STAGE_NUM \$AGENT_ROLE \$GIT_AUTHOR_NAME \$GH_TOKEN\" &&
+        echo \"\$SHARED\" && git branch --show-current"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "minordomo minordomo-test_feature-1 1 5 worker minordomo new-token" ]
+    [ "${lines[1]}" = "$BATS_TEST_TMPDIR/shared" ]
+    [ "${lines[2]}" = "feature/minordomo-test_feature-1" ]
+}

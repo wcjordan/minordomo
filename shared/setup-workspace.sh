@@ -4,6 +4,7 @@
 #
 # Requires: EPIC_KEY, START_STAGE_NUM, GH_TOKEN, BASE_BRANCH env vars
 # Exports:  REPO, EPIC_KEY, FEATURE_BRANCH, GH_ISSUE_NUMBER, STAGE_NUM, SHARED, AGENT_ROLE
+# Writes:   .worker-env.sh in the workspace root, for resume-workspace.sh in later Jenkins sh steps
 
 set -euo pipefail
 
@@ -69,12 +70,17 @@ export GIT_AUTHOR_EMAIL GIT_COMMITTER_EMAIL
 GIT_AUTHOR_EMAIL="$(echo "${ROOT_DOMAIN}" | cut -d. -f1)@gmail.com"
 GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
 
+export FEATURE_BRANCH
+FEATURE_BRANCH="feature/${EPIC_KEY}"
+
+# Save the environment for resume-workspace.sh. Leave out GH_TOKEN, which expires, and STAGE_NUM,
+# which changes between steps.
+declare -px SHARED AGENT_ROLE EPIC_KEY REPO GH_ISSUE_NUMBER FEATURE_BRANCH \
+    GIT_AUTHOR_NAME GIT_COMMITTER_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_EMAIL > .worker-env.sh
+
 # Clone the target repo and cd into it.
 gh repo clone "wcjordan/${REPO}" "${REPO}"
 cd "${REPO}"
-
-export FEATURE_BRANCH
-FEATURE_BRANCH="feature/${EPIC_KEY}"
 
 echo "Derived REPO=${REPO} EPIC_KEY=${EPIC_KEY} FEATURE_BRANCH=${FEATURE_BRANCH} STAGE_NUM=${STAGE_NUM}"
 

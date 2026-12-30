@@ -24,6 +24,11 @@ setup() {
     cat > "$mocks/gh" <<'MOCK'
 #!/usr/bin/env bash
 echo "gh $*" >> "$CALLS"
+# GH_DOWN=1: no call works. GH_DOWN=after-tick: no call works once the checklist was patched.
+if [ "${GH_DOWN:-}" = 1 ] || { [ "${GH_DOWN:-}" = after-tick ] && [ -e "$CALLS.ticked" ]; }; then
+    echo "gh: Bad credentials (HTTP 401)" >&2; exit 1
+fi
+[[ "$*" != *"--method PATCH"* ]] || touch "$CALLS.ticked"
 case "$1 $2" in
     # ensure-epic-pr.sh
     "pr list") echo "${PR_LIST:-[]}" ;;
@@ -189,6 +194,45 @@ assert log['status'] == 'success'
     # Verify state:awaiting-final-review was set (POST to labels)
     grep -q "state:awaiting-final-review\|awaiting-final-review" "$CALLS" || true
     # Note: the full verification is integration-level; here we check the script ran without error
+}
+
+@test "GitHub cannot be read: says so instead of out of range, and saves the work" {
+    commit a.txt a "Add a"
+    export GH_DOWN=1
+    run "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not read the mdm-1 checklist"* ]]
+    [[ "$output" != *"out of range"* ]]
+    [ "$(remote_count)" -eq 0 ]
+    [[ "$(partial_branches)" == partial/mdm-1-1-* ]]
+}
+
+@test "stage number beyond the checklist: out of range" {
+    commit a.txt a "Add a"
+    export STAGE_NUM=9
+    run "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"stage 9 is out of range"* ]]
+}
+
+@test "checklist unreadable after the tick: epic is not marked done, and the job fails" {
+    commit a.txt a "Add a"
+    export GH_DOWN=after-tick
+    run "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    [ "$(remote_count)" -eq 1 ]
+    [[ "$output" == *"could not check whether all stages are done"* ]]
+    run grep "awaiting-final-review" "$CALLS"
+    [ "$status" -eq 1 ]
+}
+
+@test "checklist unreadable after the tick, more stages to come: continues without marking it done" {
+    commit a.txt a "Add a"
+    export GH_DOWN=after-tick
+    run "$PUBLISH" "$BASE" "$REPORT" true
+    [ "$status" -eq 0 ]
+    run grep "awaiting-final-review" "$CALLS"
+    [ "$status" -eq 1 ]
 }
 
 @test "push-partial-work: saves uncommitted changes, and skips when there is nothing to save" {

@@ -34,6 +34,7 @@ minordomo/
 │   ├── setup-env.sh        — Derives runtime env vars from Jenkins credentials
 │   ├── setup-claude.sh     — Deploys agent settings and hooks
 │   ├── setup-workspace.sh  — Clones repo, checks out feature/task branches
+│   ├── resume-workspace.sh — Restores the worker environment, with a fresh GitHub token, in later Jenkins steps
 │   ├── agent-settings.json — Claude permissions allowlist/denylist deployed into agent containers
 │   ├── .claude.json.example — Deployed as `~/.claude.json` in agent containers
 │   ├── pre-bash-guard.sh   — Secondary Bash safety hook (referenced by agent-settings.json)

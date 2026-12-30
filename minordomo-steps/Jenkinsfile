@@ -3,6 +3,9 @@
 // branch. shared/publish-stage.sh pushes the commit, opens the PR on the first stage, and ticks
 // the GH checklist. The stage claim is held for the whole job and released by publish-stage.sh
 // on the final stage.
+//
+// GitHub App tokens expire after an hour, and Jenkins only guarantees about 45 minutes when it binds
+// one. So the token is bound again for each part of each stage, never once around the whole job.
 
 def GAR_HOST = 'us-east4-docker.pkg.dev'
 def GAR_REPO = "${GAR_HOST}/${env.GCP_PROJECT}/default-gar"
@@ -11,6 +14,13 @@ properties([parameters([
     string(name: 'EPIC_KEY', description: 'Epic key to run (e.g. minordomo-ofr)', trim: true),
     string(name: 'START_STAGE_NUM', description: 'Stage number to start from (1 for a fresh run, N for resumption)', trim: true),
 ])])
+
+// Binds a fresh GitHub App token. Wrap single sh steps in it; resume-workspace.sh exports GH_TOKEN from it.
+def withGitHubToken(Closure body) {
+    withCredentials([usernamePassword(credentialsId: 'github-app', usernameVariable: 'GH_APP_USR', passwordVariable: 'GH_APP_PSW')]) {
+        body()
+    }
+}
 
 def workerPodYaml = """
 apiVersion: v1
@@ -40,78 +50,83 @@ timestamps {
                     timeout(time: 360, unit: 'MINUTES') {
                         withCredentials([
                             string(credentialsId: 'claude-code-oauth-token', variable: 'CLAUDE_CODE_OAUTH_TOKEN'),
-                            usernamePassword(credentialsId: 'github-app', usernameVariable: 'GH_APP_USR', passwordVariable: 'GH_APP_PSW'),
                             string(credentialsId: 'discord-webhook-url', variable: 'DISCORD_WEBHOOK_URL'),
                         ]) {
                             checkout scm
                             container('worker') {
                                 script {
-                                    sh """
-                                        set -euo pipefail
-                                        export DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}"
-                                        export INTERACTIVE_MODE=false
-                                        export START_STAGE_NUM="${params.START_STAGE_NUM}"
+                                    // Bootstrap: clone the repo and check out the feature branch.
+                                    withGitHubToken {
+                                        sh '''
+                                            set -euo pipefail
+                                            source shared/bootstrap.sh
+                                            "$SHARED/gh-checklist.sh" count "$REPO" "$GH_ISSUE_NUMBER" > /tmp/total-stages.txt
+                                        '''
+                                    }
+                                    int totalStages = sh(script: 'cat /tmp/total-stages.txt', returnStdout: true).trim().toInteger()
+                                    if (totalStages < 1) {
+                                        error("could not determine total stages for ${params.EPIC_KEY}")
+                                    }
 
-                                        # Bootstrap: clone repo, check out the feature branch.
-                                        # Sets REPO, EPIC_KEY, FEATURE_BRANCH, SHARED, GH_ISSUE_NUMBER, STAGE_NUM.
-                                        source shared/bootstrap.sh
+                                    int overallExit = 0
+                                    for (int stageNum = params.START_STAGE_NUM.toInteger(); stageNum <= totalStages && overallExit == 0; stageNum++) {
+                                        // Jenkins unsets a variable that is given an empty value, so MORE_STAGES is unset for the last stage.
+                                        withEnv([
+                                            'INTERACTIVE_MODE=false',
+                                            "STAGE_NUM=${stageNum}",
+                                            "MORE_STAGES=${stageNum < totalStages ? 'true' : ''}",
+                                            "STAGE_OUTPUT=/tmp/claude-output-stage${stageNum}.json",
+                                            "STAGE_REPORT=/tmp/prompt-output-stage${stageNum}.txt",
+                                        ]) {
+                                            withGitHubToken {
+                                                overallExit = sh(returnStatus: true, script: '''
+                                                    set -euo pipefail
+                                                    source shared/resume-workspace.sh
 
-                                        # We are now inside \${REPO}/. SHARED is an absolute path.
+                                                    git rev-parse HEAD > /tmp/stage-base-sha.txt
+                                                    CLAUDE_EXIT=0
+                                                    claude -p "$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
+                                                        > "$STAGE_OUTPUT" || CLAUDE_EXIT=$?
+                                                    python3 "$SHARED/report-token-usage.py" "$STAGE_OUTPUT" > "$STAGE_REPORT" || true
+                                                    exit $CLAUDE_EXIT
+                                                ''')
+                                            }
+                                            if (overallExit == 0) {
+                                                // The worker may have outlived its token, so publish with a new one.
+                                                withGitHubToken {
+                                                    overallExit = sh(returnStatus: true, script: '''
+                                                        set -euo pipefail
+                                                        source shared/resume-workspace.sh
 
-                                        TOTAL_STAGES=\$("\$SHARED/gh-checklist.sh" count "\$REPO" "\$GH_ISSUE_NUMBER")
-                                        if [[ -z "\$TOTAL_STAGES" || "\$TOTAL_STAGES" -lt 1 ]]; then
-                                            echo "ERROR: could not determine total stages for \$REPO#\$GH_ISSUE_NUMBER" >&2
-                                            exit 1
-                                        fi
+                                                        PUBLISH_EXIT=0
+                                                        "$SHARED/publish-stage.sh" "$(cat /tmp/stage-base-sha.txt)" "$STAGE_REPORT" "${MORE_STAGES:-}" \\
+                                                            > /tmp/publish-output.txt || PUBLISH_EXIT=$?
+                                                        cat /tmp/publish-output.txt >> "$STAGE_REPORT"
+                                                        exit $PUBLISH_EXIT
+                                                    ''')
+                                                }
+                                            }
+                                        }
+                                    }
 
-                                        CURRENT_STAGE="${params.START_STAGE_NUM}"
-                                        OVERALL_EXIT=0
-
-                                        for ((CURRENT_STAGE = ${params.START_STAGE_NUM}; CURRENT_STAGE <= TOTAL_STAGES; CURRENT_STAGE++)); do
-                                            export STAGE_NUM="\$CURRENT_STAGE"
-                                            STAGE_BASE_SHA=\$(git rev-parse HEAD)
-                                            STAGE_OUTPUT="/tmp/claude-output-stage\${CURRENT_STAGE}.json"
-                                            STAGE_REPORT="/tmp/prompt-output-stage\${CURRENT_STAGE}.txt"
-
-                                            CLAUDE_EXIT=0
-                                            claude -p "\$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
-                                                > "\$STAGE_OUTPUT" || CLAUDE_EXIT=\$?
-                                            python3 "\$SHARED/report-token-usage.py" "\$STAGE_OUTPUT" > "\$STAGE_REPORT" || true
-
-                                            if [[ \$CLAUDE_EXIT -ne 0 ]]; then
-                                                OVERALL_EXIT=\$CLAUDE_EXIT
-                                                break
-                                            fi
-
-                                            MORE_STAGES=""
-                                            if [[ \$CURRENT_STAGE -lt \$TOTAL_STAGES ]]; then
-                                                MORE_STAGES="true"
-                                            fi
-
-                                            if ! "\$SHARED/publish-stage.sh" "\$STAGE_BASE_SHA" "\$STAGE_REPORT" "\$MORE_STAGES" \\
-                                                    > /tmp/publish-output.txt; then
-                                                OVERALL_EXIT=1
-                                            fi
-                                            cat /tmp/publish-output.txt >> "\$STAGE_REPORT"
-                                            [[ \$OVERALL_EXIT -eq 0 ]] || break
-                                        done
-
-                                        # Return to workspace root for reporting.
-                                        cd ../
-
-                                        # Collect all stage reports for PR notification and build description.
-                                        > /tmp/prompt-output.txt
-                                        for ((S = ${params.START_STAGE_NUM}; S <= TOTAL_STAGES; S++)); do
-                                            STAGE_REPORT="/tmp/prompt-output-stage\${S}.txt"
-                                            if [[ -f "\$STAGE_REPORT" ]]; then
-                                                cat "\$STAGE_REPORT" >> /tmp/prompt-output.txt
-                                                echo "" >> /tmp/prompt-output.txt
-                                                DISCORD_WEBHOOK_URL="\${DISCORD_WEBHOOK_URL}" node shared/notify-pr-discord.js "\$STAGE_REPORT" || true
-                                            fi
-                                        done
-
-                                        exit \$OVERALL_EXIT
-                                    """
+                                    // Collect all stage reports for PR notification and build description.
+                                    withEnv(["TOTAL_STAGES=${totalStages}"]) {
+                                        sh '''
+                                            set -euo pipefail
+                                            > /tmp/prompt-output.txt
+                                            for ((S = START_STAGE_NUM; S <= TOTAL_STAGES; S++)); do
+                                                STAGE_REPORT="/tmp/prompt-output-stage${S}.txt"
+                                                if [[ -f "$STAGE_REPORT" ]]; then
+                                                    cat "$STAGE_REPORT" >> /tmp/prompt-output.txt
+                                                    echo "" >> /tmp/prompt-output.txt
+                                                    node shared/notify-pr-discord.js "$STAGE_REPORT" || true
+                                                fi
+                                            done
+                                        '''
+                                    }
+                                    if (overallExit != 0) {
+                                        error("worker job failed with exit code ${overallExit}")
+                                    }
                                 }
                                 def output = sh(
                                     script: 'cat /tmp/prompt-output.txt 2>/dev/null || true',
