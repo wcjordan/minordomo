@@ -87,7 +87,7 @@ minordomo/
 │   ├── check-run-errors.py — Fails the build if an agent's run log reports errors
 │   ├── report-token-usage.py — Summarizes token usage and cost in the build log
 │   ├── notify-failure.py   — Sends SES failure email; always exits 0 (notification failure must not break builds)
-│   ├── notify-pr-discord.js — Sends Discord message for each PR URL found in run log; always exits 0
+│   ├── notify-pr-discord.js — Sends a Discord message for each PR the run log reports as ready for review; always exits 0
 │   ├── discord-send.js     — Sends a single Discord message
 │   │
 ├── test/
@@ -137,7 +137,7 @@ The pipeline is fully operational. Key capabilities:
 | Planning priority guard | Defers planning if higher-priority implementation work is available |
 | Idle skip | Majordomo only launches Claude when a GH issue or PR needs action |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
-| Discord PR notifications | Discord message when a Jenkins job opens a PR or marks one ready for review, or when an agent needs input; `discord-webhook-url` Jenkins credential required |
+| Discord PR notifications | Discord message when Majordomo marks an epic's PR ready for review, or when an agent in a Jenkins job needs input; `discord-webhook-url` Jenkins credential required |
 | Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |
 | Stale task sweep | Every 4 hours, releases stage claims more than 12 hours old, left behind by Jenkins crashes |
 | Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
