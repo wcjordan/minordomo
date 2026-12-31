@@ -10,7 +10,8 @@ Reference for the repo structure and stage overview. For branching model, spec d
 minordomo/
 ├── majordomo/
 │   ├── Jenkinsfile         — Majordomo main job (disableConcurrentBuilds, every 30 min, 60 min timeout)
-│   └── system-prompt.md    — Majordomo agent instructions (Steps 1–10)
+│   ├── system-prompt.md    — Majordomo agent instructions (Steps 1–10)
+│   └── finalize-prompt.md  — Prompt for the epic finalizer (run by run-finalizer.py)
 ├── minordomo-plan/
 │   └── system-prompt-cloud.md — Planning agent instructions (cloud session); fetched from main by each routine
 ├── minordomo-step/
@@ -53,7 +54,8 @@ minordomo/
 │   ├── check-schedule.py   — Skips the run outside the configured schedule
 │   ├── check-usage.py      — Skips the run when weekly Claude usage is at the configured limit
 │   ├── requeue-planning.sh — Requeues issues whose planning session ended without a plan PR
-│   ├── majordomo.py        — Majordomo orchestration script (ingestion, planning); replaces the agent
+│   ├── majordomo.py        — Majordomo orchestration script (ingestion, planning, finalization); replaces the agent
+│   ├── run-finalizer.py    — Runs Claude to write PR title/body, clean up planning docs, mark PR ready
 │   ├── check-work-needed.py — Skips Claude when Majordomo has nothing to do
 │   │
 │   │   # GitHub issue state

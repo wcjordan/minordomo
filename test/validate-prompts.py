@@ -72,10 +72,14 @@ def check_prompt(path: Path) -> list[str]:
 
 def main() -> None:
     prompts = sorted(REPO_ROOT.glob("*/system-prompt.md"))
-    # Also validate the cloud planner prompt, which uses a different filename.
-    cloud_prompt = REPO_ROOT / "minordomo-plan" / "system-prompt-cloud.md"
-    if cloud_prompt.exists():
-        prompts = sorted(set(prompts) | {cloud_prompt})
+    # Also validate prompts with non-standard filenames.
+    extra_prompts = [
+        REPO_ROOT / "minordomo-plan" / "system-prompt-cloud.md",
+        REPO_ROOT / "majordomo" / "finalize-prompt.md",
+    ]
+    for p in extra_prompts:
+        if p.exists():
+            prompts = sorted(set(prompts) | {p})
     if not prompts:
         print("ERROR: no system-prompt.md files found", file=sys.stderr)
         sys.exit(1)

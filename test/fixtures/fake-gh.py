@@ -182,6 +182,21 @@ def handle_non_api():
         save_state()
         return
 
+    if subcmd == "repo" and action == "clone":
+        # `gh repo clone <owner/repo> [<dir>]`
+        source = pos[0] if pos else ""
+        dest = pos[1] if len(pos) > 1 else source.split("/")[-1]
+        remote = os.environ.get("GH_CLONE_REMOTE", "")
+        if not remote:
+            sys.exit(f"fake gh: GH_CLONE_REMOTE not set for repo clone of {source}")
+        result = subprocess.run(["git", "clone", remote, dest], capture_output=True)
+        if result.returncode != 0:
+            sys.exit(result.returncode)
+        return
+
+    if subcmd == "auth" and action == "setup-git":
+        return
+
     sys.exit(f"fake gh: unsupported non-api command: {args}")
 
 

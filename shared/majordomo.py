@@ -633,6 +633,108 @@ def step_launch_worker(config: dict, dry_run: bool,
              "repo": repo}, errors)
 
 
+def step_check_story_completion(config: dict, dry_run: bool,
+                                run_start: float,
+                                progress_entry: dict = None,
+                                progress_checkpoint=None) -> tuple[dict, list]:
+    """Run finalizer for awaiting-final-review epics whose PR is not yet ready. Returns (log_entry, errors)."""
+    import time
+    errors = []
+    epics_checked = 0
+    epics_finalized = 0
+    ready_pr_urls: list = []
+    base_branch = config.get("base_branch", "main")
+    cutoff_hit = False
+
+    for project in config["projects"]:
+        if cutoff_hit:
+            break
+        repo = project["repo"]
+        cmd = [_find_script("gh-list-epics.sh"), repo, "state:awaiting-final-review"]
+        try:
+            stdout, _ = run_script(cmd, dry_run=False)
+            epics = json.loads(stdout)
+        except (RuntimeError, json.JSONDecodeError) as e:
+            errors.append(_make_error("check_story_completion", "list_epics_failed", str(e),
+                                      "retried on the next run", repo=repo))
+            continue
+
+        for epic in epics:
+            number = epic["number"]
+            epic_key = epic["epic_key"]
+
+            if epic.get("needs_input"):
+                continue
+
+            # Check PR state
+            cmd_state = [_find_script("epic-pr-state.sh"), repo, base_branch, epic_key]
+            try:
+                stdout_state, _ = run_script(cmd_state, dry_run=False)
+                pr_info = json.loads(stdout_state)
+                pr_state = pr_info.get("state")
+            except (RuntimeError, json.JSONDecodeError) as e:
+                errors.append(_make_error("check_story_completion", "pr_state_failed", str(e),
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+
+            if pr_state not in ("none", "in_progress"):
+                continue
+
+            epics_checked += 1
+
+            if dry_run:
+                print(f"[dry-run] would finalize {repo}#{number} ({epic_key})")
+                continue
+
+            # 25-minute cutoff: GitHub tokens only guaranteed ~45 min from start
+            elapsed = time.time() - run_start
+            if elapsed >= 25 * 60:
+                print(f"Skipping finalize of {repo}#{number}: run is {elapsed:.0f}s old (25-min cutoff)")
+                cutoff_hit = True
+                break
+
+            # Run the finalizer
+            cmd_finalize = [
+                _find_script("run-finalizer.py"),
+                repo, base_branch, epic_key, str(number),
+            ]
+            rc, stdout, stderr, timed_out = run_check(cmd_finalize, dry_run=False, timeout=1020)
+            if rc != 0 or timed_out:
+                msg = (f"run-finalizer.py {'timed out' if timed_out else f'exited {rc}'}: "
+                       f"{stderr.strip()[-300:]}")
+                errors.append(_make_error("check_story_completion", "finalize_failed", msg,
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+
+            # Extract the "ready <url>" line from stdout
+            for line in stdout.splitlines():
+                if line.startswith("ready "):
+                    url = line[len("ready "):].strip()
+                    if url:
+                        ready_pr_urls.append(url)
+                        break
+
+            epics_finalized += 1
+            print(f"Finalized {repo}#{number} ({epic_key})")
+
+            # Checkpoint so the PR URL is announced even if the run is killed later
+            if progress_entry is not None:
+                progress_entry["ready_pr_urls"] = list(ready_pr_urls)
+                progress_entry["epics_finalized"] = epics_finalized
+                progress_entry["epics_checked"] = epics_checked
+                if progress_checkpoint:
+                    progress_checkpoint()
+
+    entry = {
+        "step": "check_story_completion",
+        "status": "ok" if not errors else "error",
+        "epics_checked": epics_checked,
+        "epics_finalized": epics_finalized,
+        "ready_pr_urls": ready_pr_urls,
+    }
+    return entry, errors
+
+
 def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]:
     """Close GH issues for epics whose feature PRs are merged. Returns (log_entry, errors)."""
     errors = []
@@ -749,10 +851,12 @@ def main():
                         help="Path to config.yaml (default: shared/config.yaml)")
     args = parser.parse_args()
 
+    import time as _time
     dry_run = args.dry_run
     log_file = args.log_file
     run_id = os.environ.get("BUILD_TAG", _now_iso())
     timestamp = _now_iso()
+    run_start = _time.time()
 
     steps: list[dict] = []
     errors: list[dict] = []
@@ -867,7 +971,31 @@ def main():
     errors.extend(errs)
     checkpoint()
 
-    # Step 9: close completed epics
+    # Step 9: finalize epics whose PR is not yet ready
+    # Pre-append a placeholder so progress checkpoints write the URL immediately.
+    check_story_placeholder: dict = {
+        "step": "check_story_completion",
+        "status": "in_progress",
+        "epics_checked": 0,
+        "epics_finalized": 0,
+        "ready_pr_urls": [],
+    }
+    steps.append(check_story_placeholder)
+    try:
+        entry, errs = step_check_story_completion(
+            config, dry_run, run_start,
+            progress_entry=check_story_placeholder,
+            progress_checkpoint=checkpoint,
+        )
+    except Exception as e:
+        entry = {"step": "check_story_completion", "status": "error", "message": str(e)}
+        errs = [_make_error("check_story_completion", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps[-1] = entry  # replace placeholder with final entry
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 10: close completed epics
     try:
         entry, errs = step_close_completed_epics(config, dry_run)
     except Exception as e:

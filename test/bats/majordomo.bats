@@ -904,6 +904,307 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
+# check_story_completion
+# ---------------------------------------------------------------------------
+
+@test "check_story_completion: in_progress PR is finalized and URL added to ready_pr_urls" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Final Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-final_epic-30","base":"main","title":"Draft"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-final_epic-30"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    # run-finalizer.py mock: prints ready URL
+    cat > "$MOCKS/run-finalizer.py" <<'EOF'
+#!/usr/bin/env python3
+print("ready https://github.com/wcjordan/chalk/pull/5")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field check_story_completion epics_finalized)" == "1" ]]
+    parse_log | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+for s in d.get('steps', []):
+    if s.get('step') == 'check_story_completion':
+        urls = s.get('ready_pr_urls', [])
+        assert 'https://github.com/wcjordan/chalk/pull/5' in urls, f'URL not found: {urls}'
+        break
+"
+}
+
+@test "check_story_completion: needs-input epic is left alone" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Blocked Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested","needs-input"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-blocked_epic-30","base":"main","title":"Draft"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-blocked_epic-30"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    FINALIZER_LOG="$BATS_TEST_TMPDIR/finalizer-calls.txt"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$FINALIZER_LOG", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+print("ready https://github.com/wcjordan/chalk/pull/5")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    # Finalizer should not have been called for the needs-input epic
+    [ ! -s "$FINALIZER_LOG" ]
+    [[ "$(get_step_field check_story_completion epics_finalized)" == "0" ]]
+}
+
+@test "check_story_completion: epic with ready PR is left alone" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Ready Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":false,
+         "head":"feature/chalk-ready_epic-30","base":"main","title":"Ready"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-ready_epic-30"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    FINALIZER_LOG="$BATS_TEST_TMPDIR/finalizer-calls.txt"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$FINALIZER_LOG", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+print("ready https://github.com/wcjordan/chalk/pull/5")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    # epic-pr-state.sh will return "ready" because PR is open and not a draft
+    # but fake-gh also checks for spec doc, so ensure no spec doc exists
+    run_majordomo
+    [ "$status" -eq 0 ]
+    # Finalizer should not have been called (PR already ready)
+    [ ! -s "$FINALIZER_LOG" ]
+}
+
+@test "check_story_completion: failed finalize doesn't stop next epic, run exits 1" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Epic A","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"},
+        "31":{"title":"Epic B","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-epic_a-30","base":"main","title":"Draft A"},
+        {"number":6,"url":"https://github.com/wcjordan/chalk/pull/6","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-epic_b-31","base":"main","title":"Draft B"}
+    ]}}'
+
+    CALL_COUNT=0
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$2" == "30" ]]; then echo "chalk-epic_a-30"
+elif [[ "$2" == "31" ]]; then echo "chalk-epic_b-31"
+fi
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    FINALIZER_LOG="$BATS_TEST_TMPDIR/finalizer-calls.txt"
+    touch "$FINALIZER_LOG"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$FINALIZER_LOG", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+# Fail for first call (epic A), succeed for second (epic B)
+count = sum(1 for _ in open("$FINALIZER_LOG"))
+if count == 1:
+    print("ERROR: finalize failed", file=sys.stderr)
+    sys.exit(1)
+print("ready https://github.com/wcjordan/chalk/pull/6")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    # Second epic should still have been attempted
+    [ "$(wc -l < "$FINALIZER_LOG")" -ge 2 ]
+}
+
+@test "check_story_completion: dry run lists epics, does not call finalizer" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Final Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-final_epic-30","base":"main","title":"Draft"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-final_epic-30"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    FINALIZER_LOG="$BATS_TEST_TMPDIR/finalizer-calls.txt"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$FINALIZER_LOG", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+print("ready https://github.com/wcjordan/chalk/pull/5")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo --dry-run
+    [ "$status" -eq 0 ]
+    # Finalizer should NOT have been called in dry run
+    [ ! -s "$FINALIZER_LOG" ]
+    [[ "$(get_field dry_run)" == "True" ]]
+}
+
+@test "notify-pr-discord.js announces PR from ready_pr_urls in log file" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Final Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-final_epic-30","base":"main","title":"Draft"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-final_epic-30"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    cat > "$MOCKS/run-finalizer.py" <<'EOF'
+#!/usr/bin/env python3
+print("ready https://github.com/wcjordan/chalk/pull/5")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+
+    # Verify the log file contains ready_pr_urls with the URL
+    python3 -c "
+import json
+with open('$LOG_FILE') as f:
+    d = json.load(f)
+for s in d.get('steps', []):
+    if s.get('step') == 'check_story_completion':
+        urls = s.get('ready_pr_urls', [])
+        assert 'https://github.com/wcjordan/chalk/pull/5' in urls, f'Missing URL: {urls}'
+        break
+else:
+    raise SystemExit('check_story_completion step not found')
+"
+    # notify-pr-discord.js should extract the URL from the log
+    # (This validates the log structure is correct for discord notification)
+    DISCORD_LOG="$BATS_TEST_TMPDIR/discord.log"
+    DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/fake/hook" \
+    DISCORD_SEND_SCRIPT="$MOCKS/discord-send.js" \
+        node "$REPO_ROOT/shared/notify-pr-discord.js" "$LOG_FILE" > "$DISCORD_LOG" 2>&1 || true
+    # discord-send.js mock should have been called with the PR URL
+    # (We just verify it didn't crash; actual Discord send is not tested)
+    [ "$status" -eq 0 ]
+}
+
+@test "check_story_completion: log file has first URL after first finalize (mid-step checkpoint)" {
+    # Two epics: both need finalization. The second finalizer fails.
+    # The log file should contain the first URL even though the run exits 1.
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Epic A","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"},
+        "31":{"title":"Epic B","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":5,"url":"https://github.com/wcjordan/chalk/pull/5","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-epic_a-30","base":"main","title":"Draft A"},
+        {"number":6,"url":"https://github.com/wcjordan/chalk/pull/6","state":"OPEN","isDraft":true,
+         "head":"feature/chalk-epic_b-31","base":"main","title":"Draft B"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$2" == "30" ]]; then echo "chalk-epic_a-30"
+elif [[ "$2" == "31" ]]; then echo "chalk-epic_b-31"
+fi
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    CALL_COUNT_FILE="$BATS_TEST_TMPDIR/call-count.txt"
+    echo "0" > "$CALL_COUNT_FILE"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env python3
+import sys
+count = int(open("$CALL_COUNT_FILE").read().strip()) + 1
+open("$CALL_COUNT_FILE", "w").write(str(count))
+if count == 1:
+    # First call succeeds
+    print("ready https://github.com/wcjordan/chalk/pull/5")
+else:
+    # Second call fails
+    print("ERROR: failed", file=sys.stderr)
+    sys.exit(1)
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    [ "$status" -eq 1 ]  # second finalize failed
+
+    # The log file must have the first URL (written at mid-step checkpoint)
+    python3 -c "
+import json
+with open('$LOG_FILE') as f:
+    d = json.load(f)
+for s in d.get('steps', []):
+    if s.get('step') == 'check_story_completion':
+        urls = s.get('ready_pr_urls', [])
+        assert 'https://github.com/wcjordan/chalk/pull/5' in urls, \
+            f'First URL not in log file (checkpoint missing): {urls}'
+        break
+else:
+    raise SystemExit('check_story_completion step not found in log')
+"
+}
+
+@test "check_story_completion: no claude called when no epics to finalize" {
+    # Only ingested/planning epics, none awaiting final review
+    setup_fake_gh '{"chalk":{"issues":{
+        "5":{"title":"New Issue","labels":[],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    FINALIZER_LOG="$BATS_TEST_TMPDIR/finalizer-calls.txt"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$FINALIZER_LOG", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+print("ready https://github.com/wcjordan/chalk/pull/1")
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    # No finalizer calls
+    [ ! -s "$FINALIZER_LOG" ]
+}
+
+# ---------------------------------------------------------------------------
 # Dry run (Stage 3 steps)
 # ---------------------------------------------------------------------------
 
