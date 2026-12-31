@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # List open GH issues in a repo that Majordomo has not ingested yet.
-# Single source of truth for the Step 3 filters; also used by check-work-needed.py so the
-# pre-launch check and Majordomo always agree on what counts as a new issue.
+# Single source of truth for the new-issue filters; used by majordomo.py to ingest issues.
 # Usage: shared/list-new-issues.sh <repo>
 # Output (stdout): JSON object
 #   {"repo", "total", "skipped_label": [numbers], "skipped_ingested": N, "skipped_author": N,

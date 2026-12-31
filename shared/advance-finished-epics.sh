@@ -4,7 +4,7 @@
 # still state:implementing, so without this one stays stuck if the worker job died before changing
 # the labels, or the change failed.
 # Leaves out epics with a stage-in-progress claim (a job may still be publishing) or needs-input.
-# Run from majordomo/Jenkinsfile before check-work-needed.py.
+# Run by majordomo.py before ingestion and planning steps.
 # Usage: advance-finished-epics.sh
 # Exits 1 if any epic could not be checked; the others are still processed.
 
@@ -30,7 +30,11 @@ check_epic() {
     # Add the new label first, so a failure in between never leaves the issue without a state.
     "${SCRIPT_DIR}/gh-state-label.sh" set "$repo" "$number" state:awaiting-final-review || return 1
     "${SCRIPT_DIR}/gh-state-label.sh" remove "$repo" "$number" state:implementing || return 1
-    echo "Moved ${repo}#${number} to final review (all stages were already done)"
+    if [ "${MAJORDOMO_DRY_RUN:-}" = "1" ]; then
+        echo "Would move ${repo}#${number} to final review (all stages were already done)"
+    else
+        echo "Moved ${repo}#${number} to final review (all stages were already done)"
+    fi
 }
 
 REPOS=$(python3 -c "

@@ -2,7 +2,7 @@
 # Open the epic's single draft PR (feature → base) if it does not have an open one yet.
 # Usage: shared/ensure-epic-pr.sh <repo> <base_branch> <epic_key> <gh_issue_number>
 # Output (stdout): the PR URL if one was created; empty if a PR was already open.
-# Majordomo Step 9 rewrites the title and body and marks the PR ready once all stages are done.
+# run-finalizer.py rewrites the title and body and marks the PR ready once all stages are done.
 
 set -euo pipefail
 

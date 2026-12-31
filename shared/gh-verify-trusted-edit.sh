@@ -59,11 +59,13 @@ while read -r removed_at actor; do
     fi
 done <<< "$EVENTS"
 
-if ! "${SCRIPT_DIR}/gh-state-label.sh" has "$REPO" "$ISSUE_NUMBER" "$LABEL"; then
-    "${SCRIPT_DIR}/gh-state-label.sh" set "$REPO" "$ISSUE_NUMBER" "$LABEL"
-    gh api --method POST "/repos/wcjordan/${REPO}/issues/${ISSUE_NUMBER}/comments" \
-        -f "body=Pipeline paused: the issue body was last edited by **${EDITOR_LOGIN}**, who is not in the list of allowed pipeline users. An allowed user should review the edit, correct the body if needed, and then remove the \`${LABEL}\` label to accept it and resume the pipeline." \
-        > /dev/null
+if [ "${MAJORDOMO_DRY_RUN:-}" != "1" ]; then
+    if ! "${SCRIPT_DIR}/gh-state-label.sh" has "$REPO" "$ISSUE_NUMBER" "$LABEL"; then
+        "${SCRIPT_DIR}/gh-state-label.sh" set "$REPO" "$ISSUE_NUMBER" "$LABEL"
+        gh api --method POST "/repos/wcjordan/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+            -f "body=Pipeline paused: the issue body was last edited by **${EDITOR_LOGIN}**, who is not in the list of allowed pipeline users. An allowed user should review the edit, correct the body if needed, and then remove the \`${LABEL}\` label to accept it and resume the pipeline." \
+            > /dev/null
+    fi
 fi
 echo "ERROR: Issue body was last edited by non-allowed user '${EDITOR_LOGIN}'" >&2
 exit 1

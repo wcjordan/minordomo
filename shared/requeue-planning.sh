@@ -5,7 +5,7 @@
 #   - the session asked questions: needs-input is set, or was set after the session started and has
 #     since been removed by a human (Majordomo won't plan the issue while needs-input is set); or
 #   - the session started over 12 hours ago, so it must have crashed. Also posts a comment.
-# Run from majordomo/Jenkinsfile before check-work-needed.py.
+# Run by majordomo.py before ingestion and planning steps.
 # Usage: requeue-planning.sh
 # Exits 1 if any issue could not be checked; the others are still processed.
 
@@ -45,9 +45,13 @@ elif started:
     # Add the new label first, so a failure in between never leaves the issue without a state.
     "${SCRIPT_DIR}/gh-state-label.sh" set "$repo" "$number" state:planning || return 1
     "${SCRIPT_DIR}/gh-state-label.sh" remove "$repo" "$number" "$LABEL" || return 1
-    echo "Requeued ${repo}#${number} for planning (${reason})"
+    if [ "${MAJORDOMO_DRY_RUN:-}" = "1" ]; then
+        echo "Would requeue ${repo}#${number} for planning (${reason})"
+    else
+        echo "Requeued ${repo}#${number} for planning (${reason})"
+    fi
 
-    if [ "$reason" = "stale" ]; then
+    if [ "$reason" = "stale" ] && [ "${MAJORDOMO_DRY_RUN:-}" != "1" ]; then
         gh api --method POST "/repos/wcjordan/${repo}/issues/${number}/comments" \
             -f "body=The planning session started over 12 hours ago and has not opened a plan PR, so it probably crashed. Majordomo will start a new one." \
             > /dev/null || echo "WARN: could not comment on ${repo}#${number}" >&2

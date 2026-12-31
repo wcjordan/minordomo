@@ -133,12 +133,21 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 
 - **Never merge PRs directly.** The pipeline opens PRs; humans merge them.
 - **Never force-push.** The deny list blocks this; do not attempt workarounds.
-- **One PR per epic.** Each stage is one commit on the feature branch, and the feature branch has a single PR to the base branch. The Jenkins job (`shared/publish-stage.sh`), not the worker, folds the stage into one commit, pushes it, opens the draft PR after the first stage, and ticks the stage's checklist item. Majordomo Step 9 removes the planning docs and marks the PR ready once all stages are done. Work from a failed stage is saved to a `partial/<epic-key>-<stage>-<sha>` branch.
+- **One PR per epic.** Each stage is one commit on the feature branch, and the feature branch has a single PR to the base branch. The Jenkins job (`shared/publish-stage.sh`), not the worker, folds the stage into one commit, pushes it, opens the draft PR after the first stage, and ticks the stage's checklist item. Majordomo (`shared/majordomo.py` via `shared/run-finalizer.py`) removes the planning docs and marks the PR ready once all stages are done. Work from a failed stage is saved to a `partial/<epic-key>-<stage>-<sha>` branch.
 - Spec docs land on feature branches only via merged PRs from planning agent task branches.
-- **Keep `shared/check-work-needed.py` in sync with Majordomo's steps.** It runs before Majordomo and skips launching Claude when no step has anything to do. A new or changed step that isn't reflected there may never run.
-- **Put deterministic commands in shared scripts, not inline in `system-prompt.md`.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps system prompts readable and commands testable.
+- **Put deterministic commands in shared scripts, not inline in agent prompts.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps prompts readable and commands testable.
 - **New GH calls must use `gh api` REST endpoints**, not `gh issue`, `gh pr`, or GraphQL — those are blocked in Claude cloud sessions. Existing scripts that already use `gh issue`/`gh pr` are not being migrated until a dedicated epic; only net-new GH operations use `gh api`.
 - **Workers never push.** Workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` blocks `git push` when `AGENT_ROLE` is `worker`.
+
+---
+
+## Dry Runs
+
+**Majordomo dry run:** `python3 shared/majordomo.py --dry-run` reads GitHub and prints what it would do without changing any state or starting any agents. The Majordomo Jenkins job always passes `--dry-run` on branches other than the base branch.
+
+**Finalizer dry run:** `python3 shared/run-finalizer.py --dry-run <repo> <base_branch> <epic_key> <issue_number>` runs Claude with a step limit and prints the generated PR title, body, and any doc changes without pushing anything. Use this to test `majordomo/finalize-prompt.md` changes.
+
+**Adding writes to scripts Majordomo calls:** Any script that Majordomo reads through (e.g. `gh-state-label.sh`, `ensure-gh-labels.sh`) must check `MAJORDOMO_DRY_RUN=1` and skip writes when it is set. The dry run relies on this to preview actions without side effects.
 
 ---
 

@@ -44,3 +44,11 @@ comments() { gh_state '.chalk.issues["5"].comments // [] | length'; }
     awaiting 13; GH_FAIL=pulls requeue
     [ "$status" -ne 0 ]; [ "$(labels)" = "$REVIEW" ]
 }
+
+@test "dry-run: prints Would requeue, makes no writes" {
+    awaiting 13
+    MAJORDOMO_DRY_RUN=1 requeue
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Would requeue chalk#5 for planning (stale)"* ]]
+    ! grep -qE '\-\-method (POST|PATCH|DELETE)' "$GH_CALLS"
+}

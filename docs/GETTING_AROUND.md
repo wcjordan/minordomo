@@ -10,7 +10,7 @@ Reference for the repo structure and stage overview. For branching model, spec d
 minordomo/
 ├── majordomo/
 │   ├── Jenkinsfile         — Majordomo main job (disableConcurrentBuilds, every 30 min, 60 min timeout)
-│   └── system-prompt.md    — Majordomo agent instructions (Steps 1–10)
+│   └── finalize-prompt.md  — Prompt for the epic finalizer (run by run-finalizer.py)
 ├── minordomo-plan/
 │   └── system-prompt-cloud.md — Planning agent instructions (cloud session); fetched from main by each routine
 ├── minordomo-step/
@@ -53,12 +53,13 @@ minordomo/
 │   ├── check-schedule.py   — Skips the run outside the configured schedule
 │   ├── check-usage.py      — Skips the run when weekly Claude usage is at the configured limit
 │   ├── requeue-planning.sh — Requeues issues whose planning session ended without a plan PR
-│   ├── check-work-needed.py — Skips Claude when Majordomo has nothing to do
+│   ├── majordomo.py        — Majordomo orchestration script (ingestion, planning, finalization)
+│   ├── run-finalizer.py    — Runs Claude to write PR title/body, clean up planning docs, mark PR ready
 │   │
 │   │   # GitHub issue state
 │   ├── list-new-issues.sh  — Lists a repo's issues that have not been ingested
 │   ├── ensure-gh-labels.sh — Creates any missing pipeline labels on a repo
-│   ├── gh-list-epics.sh    — Lists a repo's open epics by pipeline label; used by Majordomo and check-work-needed.py
+│   ├── gh-list-epics.sh    — Lists a repo's open epics by pipeline label; used by majordomo.py
 │   ├── gh-list-impl-ready.sh — Lists epics ready for a worker across all repos, best first
 │   ├── gh-state-label.sh   — Adds, removes, or checks pipeline state labels on GH issues
 │   ├── gh-claim-stage.sh   — Claims, releases, or checks an epic's `stage-in-progress` label
@@ -67,7 +68,7 @@ minordomo/
 │   ├── gh-verify-trusted-edit.sh — Pauses an epic if an untrusted user last edited the issue body
 │   ├── resolve-epic-key.sh — Prints an issue's epic key; reuses an existing key if there is one
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
-│   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; run before Majordomo
+│   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; called by majordomo.py
 │   ├── sweep-stale-tasks.sh — Releases stale stage claims; run by minordomo-sweep
 │   │
 │   │   # Branches and PRs
@@ -136,7 +137,7 @@ The pipeline is fully operational. Key capabilities:
 | Feature→main PRs | One per epic; opened as a draft after the first stage, then cleaned up and marked ready when all stages are done |
 | GH issue state tracking | Pipeline state labels and checklist in GH issue body; `gh-list-epics.sh` for state queries |
 | Planning priority guard | Defers planning if higher-priority implementation work is available |
-| Idle skip | Majordomo only launches Claude when a GH issue or PR needs action |
+| Idle skip | `shared/majordomo.py` checks state inline at each step and skips steps with nothing to do; exits 0 without launching anything when there is no work |
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when Majordomo marks an epic's PR ready for review, or when an agent in a Jenkins job needs input; `discord-webhook-url` Jenkins credential required |
 | Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |

@@ -55,3 +55,12 @@ unlabeled() { echo "[{\"event\":\"unlabeled\",\"created_at\":\"$1\",\"label\":{\
     run "$REPO_ROOT/shared/gh-verify-trusted-edit.sh" chalk
     [ "$status" -ne 0 ]
 }
+
+@test "untrusted edit in dry-run: exits 1 but does not label or comment" {
+    issue_state intruder 2026-01-02T00:00:00Z
+    MAJORDOMO_DRY_RUN=1 verify
+    [ "$status" -eq 1 ]
+    [ "$(gh_state '.chalk.issues["42"].labels | length')" -eq 0 ]
+    [ "$(gh_state '.chalk.issues["42"].comments')" = null ]
+    ! grep -qE '\-\-method (POST|PATCH|DELETE)' "$GH_CALLS"
+}

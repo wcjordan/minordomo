@@ -1,6 +1,6 @@
 # minordomo
 
-Automated development pipeline. A scheduled **Majordomo** agent ingests GitHub Issues, drives them through planning (via a Planning Agent) and implementation (via Worker agents), and tracks state in the issues' labels and checklists.
+Automated development pipeline. A scheduled **Majordomo** script (`shared/majordomo.py`) ingests GitHub Issues, drives them through planning (via a Planning Agent) and implementation (via Worker agents), and tracks state in the issues' labels and checklists.
 
 See [`docs/GETTING_AROUND.md`](docs/GETTING_AROUND.md) for repo structure and stage overview, [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) for branching model and task prioritization, and [`CLAUDE.md`](CLAUDE.md) for agent trust model and implementation patterns.
 
@@ -9,7 +9,7 @@ See [`docs/GETTING_AROUND.md`](docs/GETTING_AROUND.md) for repo structure and st
 ## Architecture
 
 ```
-GitHub Issues → Majordomo (Jenkins cron)
+GitHub Issues → Majordomo script (Jenkins cron, shared/majordomo.py)
                     ├── Planning Agent (Claude Code cloud session)
                     └── Worker Agent   (Jenkins job)
 ```
@@ -19,9 +19,9 @@ Majordomo runs on a schedule. On each run it:
 2. Launches a Planning Agent for the highest-priority issue waiting for a plan
 3. Adds an Implementation Stages checklist to the issue once its plan is approved
 4. Launches a Worker Agent to implement the remaining stages of the top ready epic
-5. Finalizes each epic's feature → main PR when all its stages are done, and closes the issue after it merges
+5. Finalizes each epic's feature → main PR when all its stages are done (using Claude via `shared/run-finalizer.py`), and closes the issue after it merges
 
-The pipeline is fully operational: it ingests GH Issues, drives them through planning and implementation, and opens feature→main PRs. It also includes a planning priority guard, a stale claim sweep, and automatic cleanup of planning artifacts. Planned future work is captured in [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md).
+The Majordomo orchestration logic is a Python script; Claude is only used for planning (the planning agent) and PR finalization (the finalizer). The pipeline is fully operational: it ingests GH Issues, drives them through planning and implementation, and opens feature→main PRs. It also includes a planning priority guard, a stale claim sweep, and automatic cleanup of planning artifacts. Planned future work is captured in [`docs/FUTURE_WORK.md`](docs/FUTURE_WORK.md).
 
 ---
 

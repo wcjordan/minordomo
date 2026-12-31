@@ -62,7 +62,7 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 - **Feature branch** — created by the planning agent; holds the spec doc (`docs/planning/<epic-key>-spec.md`) during implementation; the spec is deleted before the PR is marked ready
 - **Task branches** — used by the planning agent only; named `task/<epic-key>`
 - **task → feature PR** — the plan PR; merging it approves the plan
-- **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are done, Majordomo (Step 9) cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
+- **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are done, Majordomo cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
 - **Partial branches** — `partial/<epic-key>-<stage>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
 
 Workers commit locally and never push. After each worker exits, `shared/publish-stage.sh` checks that it succeeded, folds its commits into one (tagged with an `Epic-Stage: <epic-key>/<N>` trailer), pushes the feature branch, ticks the checklist for that stage, and transitions labels when appropriate. If a stage fails, the run stops there; because finished stages are already ticked in the checklist, a later run resumes at the failed stage. If new commits were pushed to the feature branch while a stage ran, its commit is rebased onto them; if they conflict, the stage fails.
@@ -75,41 +75,42 @@ Repos that only allow squash merges get one commit per epic on the base branch; 
 
 The implementation plan lives as a markdown file on the feature branch (`docs/planning/<epic-key>-spec.md`). It is created by the planning agent on its task branch and arrives on the feature branch when the planning PR is merged.
 
-Stages are the spec's `## Stage N: <title>` headings. During Plan Approval Spinoff (Step 6), Majordomo copies them in order into the Implementation Stages checklist in the issue body (`shared/create-stage-checklist.py`).
+Stages are the spec's `## Stage N: <title>` headings. During plan approval, Majordomo runs `shared/create-stage-checklist.py` on the merged spec doc to add an Implementation Stages checklist to the issue body, one item per stage.
 
 When a stage's implementation reveals necessary changes to the plan, the spec doc is updated and included in that stage's commit, so later stages pick it up from the feature branch.
 
-Before marking the feature→main PR ready (Step 9), Majordomo first reviews the planning and research documents for context worth preserving, updating general docs (README.md, CLAUDE.md, GETTING_AROUND.md, and others) as appropriate. After updating docs, it deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch. Planning and research artifacts do not land on the base branch.
+Before marking the feature→main PR ready, Majordomo runs `shared/run-finalizer.py`, which first reviews the planning and research documents for context worth preserving, updating general docs (README.md, CLAUDE.md, GETTING_AROUND.md, and others) as appropriate. After updating docs, it deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch. Planning and research artifacts do not land on the base branch. An epic with the `needs-input` label is not finalized; removing the label lets the next run proceed.
 
 ---
 
 ## When Majordomo Runs
 
-The Majordomo job runs every 30 minutes, but only launches Claude when there is something to do. `shared/check-work-needed.py` checks GitHub for the conditions each step acts on:
+The Majordomo job runs every 30 minutes via `shared/majordomo.py`. Each run:
 
-| Condition | Step |
-|---|---|
-| A GH issue has not been ingested | 3 |
-| A `state:planning` issue can be launched (no `needs-input`, not deferred by the priority guard) | 5 |
-| A `state:plan-awaiting-review` issue's plan PR was merged | 6 |
-| A `state:implementing` issue has an unchecked stage, no `stage-in-progress` claim and no `needs-input` | 8 |
-| A `state:awaiting-final-review` issue's PR is missing or not finalized | 9 |
-| A `state:awaiting-final-review` issue's PR was merged | 10 |
+1. Checks the schedule (`shared/check-schedule.py`) and exits early if outside the configured window.
+2. Checks Claude usage (`shared/check-usage.py`) and skips agent launches if the weekly limit is reached (maintenance steps still run).
+3. Requeues issues whose planning sessions ended without a plan PR (`shared/requeue-planning.sh`) and advances epics with all stages done to final review (`shared/advance-finished-epics.sh`).
+4. Ingests new GH issues and labels them for planning.
+5. Launches at most one planning agent for the highest-priority `state:planning` issue.
+6. Creates stage checklists for `state:plan-awaiting-review` issues whose plan PRs have merged.
+7. Launches at most one worker for the top ready `state:implementing` epic.
+8. Finalizes `state:awaiting-final-review` epics whose PRs are not yet ready (skips any with `needs-input`).
+9. Closes completed epics whose PRs have merged.
 
-Work that is waiting on a human (a PR to review, a `needs-input` label) does not launch Claude. If a check fails, Claude is launched anyway so the problem is reported.
+The script exits 0 when there is nothing to do and 1 when any step reports an error. The `--dry-run` flag reads GitHub and prints what would happen without making any changes.
 
 ---
 
-## Prioritization (Step 8)
+## Prioritization
 
-**Selecting a worker target (Step 8):** `shared/gh-list-impl-ready.sh` surfaces all `state:implementing` epics with an unchecked stage, no `stage-in-progress` claim and no `needs-input` label. Majordomo ranks them:
+**Selecting a worker target:** `shared/gh-list-impl-ready.sh` surfaces all `state:implementing` epics with an unchecked stage, no `stage-in-progress` claim and no `needs-input` label. Majordomo ranks them:
 1. Epics with at least one stage already ticked in the checklist (continuity)
 2. Epic priority label: `P0` > `P1` > `P2` > `P3` > `P4`; an unlabelled epic counts as `P2`
 3. Issue number (ascending) as a tiebreaker
 
 Majordomo launches at most one worker per run via `minordomo-steps` (which runs all stages for the selected epic in sequence), and skips worker launch if a planning agent was launched that run. The `minordomo-step` job is retained for manual single-stage runs but is no longer triggered automatically by Majordomo.
 
-**Planning agent priority guard (Step 5):** Before launching a planning agent, Majordomo checks whether any higher-priority implementation work is available via `gh-list-impl-ready.sh`. If the best ready epic has a strictly lower numeric priority (0=P0 best) than the selected planning issue, the planning agent launch is deferred and Step 8 handles implementation work instead. Equal priorities or no ready implementation epics → planning agent proceeds as normal.
+**Planning agent priority guard:** Before launching a planning agent, Majordomo checks whether any higher-priority implementation work is available via `gh-list-impl-ready.sh`. If the best ready epic has a strictly lower numeric priority (0=P0 best) than the selected planning issue, the planning agent launch is deferred and worker launch handles implementation work instead. Equal priorities or no ready implementation epics → planning agent proceeds as normal.
 
 Stage ordering within an epic is determined by the checklist order in the issue body — stages are ticked from top to bottom, and `gh-checklist.sh first-unchecked` returns the next stage number to run.
 

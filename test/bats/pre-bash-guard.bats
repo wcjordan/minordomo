@@ -225,10 +225,3 @@ guard() {
     [ "$status" -eq 0 ]
 }
 
-@test "allows the cleanup commands Majordomo's prompt uses" {
-    local cmd
-    for cmd in "shared/remove-planning-docs.sh /tmp/spinoff-x x" "git -C /tmp/spinoff-x push origin feature/x"; do
-        run bash -c 'echo "{\"tool_input\": {\"command\": \"$1\"}}" | "$0"' "$REPO_ROOT/shared/pre-bash-guard.sh" "$cmd"
-        [ "$status" -eq 0 ]
-    done
-}

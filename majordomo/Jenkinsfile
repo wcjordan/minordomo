@@ -65,46 +65,12 @@ pipeline {
                         source shared/setup-claude.sh
 
                         gh auth setup-git
-                        > /tmp/pre-run-output.txt
 
-                        SCHEDULE_EXIT=0
-                        SCHEDULE_JSON=$(python3 shared/check-schedule.py) || SCHEDULE_EXIT=$?
-                        echo "$SCHEDULE_JSON" > /tmp/schedule-check.json
-                        echo "$SCHEDULE_EXIT" > /tmp/schedule-check.exit
-                        if [ "$SCHEDULE_EXIT" -ne 0 ]; then
-                            echo "$SCHEDULE_JSON" >> /tmp/pre-run-output.txt
-                            exit 0
+                        if [ "${BRANCH_NAME}" = "${BASE_BRANCH}" ]; then
+                            python3 shared/majordomo.py --log-file /tmp/run.log 2>&1 | tee /tmp/majordomo-output.txt
+                        else
+                            python3 shared/majordomo.py --log-file /tmp/run.log --dry-run 2>&1 | tee /tmp/majordomo-output.txt
                         fi
-
-                        USAGE_EXIT=0
-                        USAGE_JSON=$(python3 shared/check-usage.py) || USAGE_EXIT=$?
-                        echo "$USAGE_JSON" > /tmp/usage-check.json
-                        echo "$USAGE_EXIT" > /tmp/usage-check.exit
-
-                        # Requeue planning sessions that ended without a plan PR. Problems are shown
-                        # in the build description; whatever could not be handled is retried on the next run.
-                        shared/requeue-planning.sh 2>&1 | tee -a /tmp/pre-run-output.txt || true
-
-                        # Move finished epics that a crashed worker job left in state:implementing on to final review.
-                        shared/advance-finished-epics.sh 2>&1 | tee -a /tmp/pre-run-output.txt || true
-
-                        # Skip launching claude when no step has anything to act on.
-                        # Fails open: if something can't be checked, claude runs and reports it.
-                        WORK_EXIT=0
-                        WORK_JSON=$(python3 shared/check-work-needed.py) || WORK_EXIT=$?
-                        echo "$WORK_JSON" | tee /tmp/work-check.json
-                        if [ "$WORK_EXIT" -ne 0 ] && [[ "$WORK_JSON" == *'"action": "exit"'* ]]; then
-                            echo "$WORK_JSON" >> /tmp/pre-run-output.txt
-                            exit 0
-                        fi
-
-                        CLAUDE_EXIT=0
-                        claude -p "$(cat majordomo/system-prompt.md)" --output-format json \
-                          > /tmp/claude-output.json || CLAUDE_EXIT=$?
-
-                        python3 shared/report-token-usage.py /tmp/claude-output.json 2>&1 | tee /tmp/prompt-output.txt || true
-
-                        exit $CLAUDE_EXIT
                     '''
                 }
             }
@@ -113,26 +79,22 @@ pipeline {
                     container('majordomo') {
                         script {
                             // Notify in post so PRs opened during the run are announced even
-                            // when the main step fails (claude exit, timeout).
+                            // when the main step fails or times out.
                             // DISCORD_WEBHOOK_URL comes from the stage environment block.
                             try {
-                                sh 'node shared/notify-pr-discord.js /tmp/prompt-output.txt || true'
+                                sh 'node shared/notify-pr-discord.js /tmp/run.log || true'
                             } catch (e) {
                                 echo "Discord notification step failed; skipping PR notification"
                             }
                             def output = sh(
-                                script: 'cat /tmp/pre-run-output.txt /tmp/prompt-output.txt 2>/dev/null || true',
+                                script: 'cat /tmp/majordomo-output.txt 2>/dev/null || true',
                                 returnStdout: true
                             ).trim()
+                            if (currentBuild.result == 'ABORTED') {
+                                output = output + (output ? '\n\n' : '') + '[run did not finish]'
+                            }
                             if (output) {
                                 currentBuild.description = output
-                            }
-                            def hasErrors = sh(
-                                script: 'python3 shared/check-run-errors.py /tmp/prompt-output.txt',
-                                returnStatus: true
-                            ) == 1
-                            if (hasErrors) {
-                                currentBuild.result = 'FAILURE'
                             }
                         }
                     }
@@ -142,5 +104,6 @@ pipeline {
     }
     post {
         failure { notifyFailure() }
+        aborted { notifyFailure() }
     }
 }

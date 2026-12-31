@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # List a repo's open epics that carry a given pipeline label.
-# Single source of truth for the prompt's queries and check-work-needed.py, so they always agree.
+# Single source of truth for epic list queries used by majordomo.py.
 # Leaves out PRs, issues whose author is not in allowed_gh_users, and issues labelled backlog, skip
 # or state:blocked-untrusted-edit.
 # Usage: gh-list-epics.sh <repo> <label>
