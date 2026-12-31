@@ -69,6 +69,18 @@ EOF
 echo "https://claude.ai/session/test-123"
 EOF
 
+    # Default mock: plan-pr-state.sh returns "none" (no plan PR)
+    cat > "$MOCKS/plan-pr-state.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "none"
+EOF
+
+    # Default mock: jenkins-trigger.sh succeeds
+    cat > "$MOCKS/jenkins-trigger.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+
     chmod +x "$MOCKS"/*
 
     # Required env vars for scripts that check them
@@ -319,8 +331,10 @@ EOF
 }
 
 @test "planning deferred for strictly higher-priority impl epic, but not for equal priority" {
+    # Include issue 9 so launch_worker can claim it when planning defers
     echo '{"chalk":{"issues":{
-        "5":{"title":"Feature A","labels":["state:planning","P2","pipeline-ingested"],"state":"open"}
+        "5":{"title":"Feature A","labels":["state:planning","P2","pipeline-ingested"],"state":"open"},
+        "9":{"title":"Impl Epic","labels":["state:implementing","P1","pipeline-ingested"],"state":"open"}
     },"labels":[],"pulls":[]}}' > "$GH_STATE"
 
     TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
@@ -332,7 +346,16 @@ echo "https://claude.ai/session/abc123"
 EOF
     chmod +x "$MOCKS/claude-trigger.sh"
 
-    # impl epic at higher priority (P1 < P2) → defer
+    JENKINS_TRIGGER_LOG="$BATS_TEST_TMPDIR/jenkins-trigger-calls.txt"
+    touch "$JENKINS_TRIGGER_LOG"
+    cat > "$MOCKS/jenkins-trigger.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$JENKINS_TRIGGER_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    # impl epic at higher priority (P1 < P2) → defer planning, but launch worker for issue 9
     cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
 #!/usr/bin/env bash
 echo '[{"epic_key":"chalk-other-9","issue_number":9,"repo":"chalk","priority":1,"start_stage_num":1,"has_done_stages":false}]'
@@ -341,19 +364,20 @@ EOF
 
     run_majordomo
     [ "$status" -eq 0 ]
-    # Trigger should NOT have been called
+    # Planning trigger should NOT have been called (deferred)
     [ ! -s "$TRIGGER_LOG" ]
     STEP=$(get_step_field eval_planning_tasks decision)
     [[ "$STEP" == "skip_planning_agent" ]]
 
-    # Now test equal priority (P2 = P2) → should NOT defer
+    # Now test equal priority (P2 = P2) → should NOT defer; planner launches, worker skipped
     cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
 #!/usr/bin/env bash
 echo '[{"epic_key":"chalk-other-9","issue_number":9,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
 EOF
     > "$TRIGGER_LOG"
     setup_fake_gh '{"chalk":{"issues":{
-        "5":{"title":"Feature A","labels":["state:planning","P2","pipeline-ingested"],"state":"open"}
+        "5":{"title":"Feature A","labels":["state:planning","P2","pipeline-ingested"],"state":"open"},
+        "9":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
     },"labels":[],"pulls":[]}}'
 
     run_majordomo
@@ -588,4 +612,331 @@ EOF
     run python3 -c "import json; d=json.load(open('$LOG_FILE')); print(d['status'])"
     [ "$status" -eq 0 ]
     [[ "$output" == "success" ]]
+}
+
+# ---------------------------------------------------------------------------
+# create_impl_tasks
+# ---------------------------------------------------------------------------
+
+@test "merged plan: checklist created, labels moved to state:implementing" {
+    # Set up an epic in state:plan-awaiting-review
+    setup_fake_gh '{"chalk":{"issues":{
+        "10":{"title":"My Epic","labels":["state:plan-awaiting-review","P2","pipeline-ingested"],"state":"open","body":""}
+    },"labels":[],"pulls":[],
+    "contents":{"docs/planning/chalk-my_epic-10-spec.md":"# Spec\n\n## Stage 1: Do the thing\n\n### Description\nDo it.\n\n### Acceptance Criteria\n- Done\n"}}}'
+
+    # Fake resolve-epic-key so gh-list-epics works
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-my_epic-10"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    # Plan PR is merged
+    cat > "$MOCKS/plan-pr-state.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "merged"
+EOF
+    chmod +x "$MOCKS/plan-pr-state.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+
+    # state:implementing should be set, state:plan-awaiting-review removed
+    LABELS=$(gh_state '.chalk.issues["10"].labels | join(",")')
+    [[ "$LABELS" == *"state:implementing"* ]]
+    [[ "$LABELS" != *"state:plan-awaiting-review"* ]]
+
+    # create_impl_tasks step should report 1 checklist created
+    [[ "$(get_step_field create_impl_tasks checklists_created)" == "1" ]]
+}
+
+@test "merged plan checklist and worker launch in same run" {
+    # After create_impl_tasks moves epic to state:implementing, launch_worker should find it
+    setup_fake_gh '{"chalk":{"issues":{
+        "10":{"title":"My Epic","labels":["state:plan-awaiting-review","P2","pipeline-ingested"],"state":"open","body":""}
+    },"labels":[],"pulls":[],
+    "contents":{"docs/planning/chalk-my_epic-10-spec.md":"# Spec\n\n## Stage 1: Do the thing\n\n### Description\nDo it.\n\n### Acceptance Criteria\n- Done\n"}}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-my_epic-10"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    cat > "$MOCKS/plan-pr-state.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "merged"
+EOF
+    chmod +x "$MOCKS/plan-pr-state.sh"
+
+    TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
+    cat > "$MOCKS/jenkins-trigger.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TRIGGER_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    # gh-list-impl-ready returns the new epic after the checklist is created
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-my_epic-10","issue_number":10,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+
+    # Worker should have been triggered
+    [ -f "$TRIGGER_LOG" ]
+    grep -q "chalk-my_epic-10" "$TRIGGER_LOG"
+    [[ "$(get_step_field launch_worker worker_launched)" == "True" ]]
+}
+
+@test "malformed spec is error for that epic only, labels unchanged" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "10":{"title":"My Epic","labels":["state:plan-awaiting-review","P2","pipeline-ingested"],"state":"open","body":""}
+    },"labels":[],"pulls":[],
+    "contents":{"docs/planning/chalk-my_epic-10-spec.md":"# No stages here\n"}}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-my_epic-10"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    cat > "$MOCKS/plan-pr-state.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "merged"
+EOF
+    chmod +x "$MOCKS/plan-pr-state.sh"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+
+    # Labels should be unchanged (still plan-awaiting-review)
+    LABELS=$(gh_state '.chalk.issues["10"].labels | join(",")')
+    [[ "$LABELS" == *"state:plan-awaiting-review"* ]]
+    [[ "$LABELS" != *"state:implementing"* ]]
+
+    # create_impl_tasks should show error
+    [[ "$(get_step_field create_impl_tasks status)" == "error" ]]
+}
+
+# ---------------------------------------------------------------------------
+# launch_worker
+# ---------------------------------------------------------------------------
+
+@test "worker: first ready epic claimed and triggered" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
+    cat > "$MOCKS/jenkins-trigger.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TRIGGER_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field launch_worker worker_launched)" == "True" ]]
+    [[ "$(get_step_field launch_worker epic_key)" == "chalk-impl_epic-15" ]]
+
+    # stage-in-progress should be set (claim made before trigger)
+    LABELS=$(gh_state '.chalk.issues["15"].labels | join(",")')
+    [[ "$LABELS" == *"stage-in-progress"* ]]
+
+    # Jenkins triggered
+    grep -q "chalk-impl_epic-15" "$TRIGGER_LOG"
+}
+
+@test "worker: failed trigger releases claim and run exits 1" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/jenkins-trigger.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "ERROR: trigger failed" >&2
+exit 1
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    [[ "$(get_step_field launch_worker worker_launched)" == "False" ]]
+
+    # Claim should be released (stage-in-progress removed)
+    LABELS=$(gh_state '.chalk.issues["15"].labels | join(",")')
+    [[ "$LABELS" != *"stage-in-progress"* ]]
+}
+
+@test "worker: no worker launched after planner" {
+    # An epic in state:planning will trigger the planner
+    setup_fake_gh '{"chalk":{"issues":{
+        "5":{"title":"Feature A","labels":["state:planning","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
+    touch "$TRIGGER_LOG"
+    cat > "$MOCKS/jenkins-trigger.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TRIGGER_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-other-9","issue_number":9,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+
+    # Worker should NOT be launched (planner was launched)
+    [[ "$(get_step_field launch_worker status)" == "skipped" ]]
+    # jenkins-trigger should not have been called
+    [ ! -s "$TRIGGER_LOG" ]
+}
+
+@test "worker: no worker if claim fails" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested","stage-in-progress"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
+    touch "$TRIGGER_LOG"
+    cat > "$MOCKS/jenkins-trigger.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TRIGGER_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    # gh-list-impl-ready would skip already-claimed epics, so return empty
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field launch_worker worker_launched)" == "False" ]]
+    [ ! -s "$TRIGGER_LOG" ]
+}
+
+# ---------------------------------------------------------------------------
+# close_completed_epics
+# ---------------------------------------------------------------------------
+
+@test "close_completed_epics: merged PR closes issue and removes label" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "20":{"title":"Done Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":1,"url":"https://github.com/wcjordan/chalk/pull/1","state":"MERGED","merged":true,
+         "isDraft":false,"head":"feature/chalk-done_epic-20","base":"main","title":"Done"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-done_epic-20"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "1" ]]
+
+    # Issue should be closed
+    STATE=$(gh_state '.chalk.issues["20"].state')
+    [[ "$STATE" == "closed" ]]
+
+    # Label should be removed
+    LABELS=$(gh_state '.chalk.issues["20"].labels | join(",")')
+    [[ "$LABELS" != *"state:awaiting-final-review"* ]]
+}
+
+@test "close_completed_epics: open PR leaves epic alone" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "20":{"title":"In Progress Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":1,"url":"https://github.com/wcjordan/chalk/pull/1","state":"OPEN","merged":false,
+         "isDraft":false,"head":"feature/chalk-in_progress_epic-20","base":"main","title":"WIP"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-in_progress_epic-20"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field close_completed_epics epics_skipped)" == "1" ]]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "0" ]]
+
+    # Issue should remain open with label intact
+    STATE=$(gh_state '.chalk.issues["20"].state')
+    [[ "$STATE" == "open" ]]
+    LABELS=$(gh_state '.chalk.issues["20"].labels | join(",")')
+    [[ "$LABELS" == *"state:awaiting-final-review"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Dry run (Stage 3 steps)
+# ---------------------------------------------------------------------------
+
+@test "dry run: create_impl_tasks and close_completed_epics make no writes" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "10":{"title":"My Epic","labels":["state:plan-awaiting-review","P2","pipeline-ingested"],"state":"open","body":""},
+        "20":{"title":"Done Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":1,"url":"https://github.com/wcjordan/chalk/pull/1","state":"MERGED","merged":true,
+         "isDraft":false,"head":"feature/chalk-done_epic-20","base":"main","title":"Done"}
+    ],
+    "contents":{"docs/planning/chalk-my_epic-10-spec.md":"# Spec\n\n## Stage 1: Do the thing\n\n### Description\nDo it.\n\n### Acceptance Criteria\n- Done\n"}}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+# Return epic key based on issue number
+if [[ "$2" == "10" ]]; then
+    echo "chalk-my_epic-10"
+elif [[ "$2" == "20" ]]; then
+    echo "chalk-done_epic-20"
+fi
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    cat > "$MOCKS/plan-pr-state.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "merged"
+EOF
+    chmod +x "$MOCKS/plan-pr-state.sh"
+
+    run_majordomo --dry-run
+    [ "$status" -eq 0 ]
+    # No POST, PATCH, or DELETE in GH_CALLS
+    ! grep -qE "(POST|PATCH|DELETE)" "$GH_CALLS"
+    [[ "$(get_field dry_run)" == "True" ]]
 }

@@ -433,6 +433,292 @@ def step_eval_planning_tasks(config: dict, dry_run: bool,
     return entry, errors, True
 
 
+def step_create_impl_tasks(config: dict, dry_run: bool) -> tuple[dict, list]:
+    """Create stage checklists for approved plans. Returns (log_entry, errors)."""
+    errors = []
+    approved_plans_processed = 0
+    checklists_created = 0
+
+    for project in config["projects"]:
+        repo = project["repo"]
+        cmd = [_find_script("gh-list-epics.sh"), repo, "state:plan-awaiting-review"]
+        try:
+            stdout, _ = run_script(cmd, dry_run=False)
+            epics = json.loads(stdout)
+        except (RuntimeError, json.JSONDecodeError) as e:
+            errors.append(_make_error("create_impl_tasks", "list_epics_failed", str(e),
+                                      "retried on the next run", repo=repo))
+            continue
+
+        for epic in epics:
+            number = epic["number"]
+            epic_key = epic["epic_key"]
+
+            cmd_state = [_find_script("plan-pr-state.sh"), repo, epic_key]
+            try:
+                stdout_state, _ = run_script(cmd_state, dry_run=False)
+                plan_state = stdout_state.strip()
+            except RuntimeError as e:
+                errors.append(_make_error("create_impl_tasks", "plan_pr_state_failed", str(e),
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+
+            if plan_state != "merged":
+                continue
+
+            approved_plans_processed += 1
+
+            if dry_run:
+                print(f"[dry-run] would create checklist for {repo}#{number} ({epic_key})")
+                checklists_created += 1
+                continue
+
+            # Fetch spec doc from feature branch via gh api (no clone needed)
+            spec_path = f"docs/planning/{epic_key}-spec.md"
+            feature_branch = f"feature/{epic_key}"
+            try:
+                proc = subprocess.run(
+                    ["gh", "api",
+                     "-H", "Accept: application/vnd.github.raw+json",
+                     f"/repos/wcjordan/{repo}/contents/{spec_path}?ref={feature_branch}"],
+                    capture_output=True, text=True, timeout=30
+                )
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        f"gh api exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
+                    )
+                spec_content = proc.stdout
+            except (RuntimeError, subprocess.TimeoutExpired) as e:
+                msg = str(e)
+                errors.append(_make_error("create_impl_tasks", "fetch_spec_failed", msg,
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+
+            tmp_path = None
+            checklist_ok = False
+            try:
+                with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tmp:
+                    tmp.write(spec_content)
+                    tmp_path = tmp.name
+
+                cmd_checklist = [_find_script("create-stage-checklist.py"),
+                                 repo, str(number), tmp_path]
+                try:
+                    run_script(cmd_checklist, dry_run=False)
+                    checklist_ok = True
+                except RuntimeError as e:
+                    errors.append(_make_error("create_impl_tasks", "checklist_failed", str(e),
+                                              "retried on the next run", repo=repo, issue=number))
+            finally:
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+
+            if not checklist_ok:
+                continue
+
+            # Move labels after successful checklist creation
+            try:
+                run_script([_find_script("gh-state-label.sh"), "set", repo, str(number),
+                            "state:implementing"], dry_run=False)
+                run_script([_find_script("gh-state-label.sh"), "remove", repo, str(number),
+                            "state:plan-awaiting-review"], dry_run=False)
+            except RuntimeError as e:
+                errors.append(_make_error("create_impl_tasks", "gh_label_failed", str(e),
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+
+            checklists_created += 1
+            print(f"Created checklist for {repo}#{number} ({epic_key})")
+
+    entry = {
+        "step": "create_impl_tasks",
+        "status": "ok" if not errors else "error",
+        "approved_plans_processed": approved_plans_processed,
+        "checklists_created": checklists_created,
+    }
+    return entry, errors
+
+
+def step_launch_worker(config: dict, dry_run: bool,
+                       planning_launched: bool,
+                       seen_impl_warnings: set) -> tuple[dict, list]:
+    """Launch a worker for the first impl-ready epic. Returns (log_entry, errors)."""
+    if planning_launched:
+        return ({"step": "launch_worker", "status": "skipped",
+                 "message": "planning agent launched this run"}, [])
+
+    errors = []
+    cmd_impl = [_find_script("gh-list-impl-ready.sh")]
+    rc, stdout, stderr, timed_out = run_check(cmd_impl, dry_run=False)
+
+    for line in stderr.splitlines():
+        if line.startswith("gh-list-impl-ready:") and line not in seen_impl_warnings:
+            seen_impl_warnings.add(line)
+            errors.append(_make_error("launch_worker", "list_impl_ready_failed",
+                                      line, "retried on the next run"))
+
+    if rc != 0 or timed_out:
+        msg = (f"gh-list-impl-ready.sh {'timed out' if timed_out else f'exited {rc}'}: "
+               f"{stderr.strip()[-300:]}")
+        errors.append(_make_error("launch_worker", "list_impl_ready_failed", msg,
+                                  "retried on the next run"))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    try:
+        impl_epics = json.loads(stdout)
+    except json.JSONDecodeError:
+        impl_epics = []
+
+    if not impl_epics:
+        return ({"step": "launch_worker", "status": "ok",
+                 "worker_launched": False,
+                 "message": "no ready epics found"}, errors)
+
+    target = impl_epics[0]
+    repo = target["repo"]
+    issue_number = target["issue_number"]
+    epic_key = target["epic_key"]
+    start_stage_num = target["start_stage_num"]
+
+    if dry_run:
+        return ({"step": "launch_worker", "status": "ok",
+                 "worker_launched": False,
+                 "dry_run": True,
+                 "actions": [f"would launch worker for {repo}#{issue_number} ({epic_key}) "
+                              f"stage {start_stage_num}"]}, errors)
+
+    # Claim the stage
+    cmd_claim = [_find_script("gh-claim-stage.sh"), "claim", repo, str(issue_number)]
+    rc_claim, _, stderr_claim, _ = run_check(cmd_claim, dry_run=False)
+    if rc_claim != 0:
+        msg = f"gh-claim-stage.sh exited {rc_claim}: {stderr_claim.strip()[-300:]}"
+        errors.append(_make_error("launch_worker", "claim_failed", msg,
+                                  "retried on the next run", repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    # Trigger the Jenkins job
+    cmd_trigger = [_find_script("jenkins-trigger.sh"), "minordomo-steps",
+                   epic_key, str(start_stage_num)]
+    rc_trig, _, stderr_trig, timed_out_trig = run_check(cmd_trigger, dry_run=False, timeout=120)
+
+    if rc_trig != 0 and not timed_out_trig:
+        # Release claim — trigger failed, next run should retry
+        subprocess.run([_find_script("gh-claim-stage.sh"), "release", repo, str(issue_number)],
+                       capture_output=True, text=True, timeout=30, check=False)
+        msg = f"jenkins-trigger.sh exited {rc_trig}: {stderr_trig.strip()[-300:]}"
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "claim released; retried on the next run",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    if timed_out_trig:
+        msg = ("jenkins-trigger.sh timed out after 120s; "
+               "claim kept; sweep releases it after 12h")
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "claim kept; the sweep releases it after 12 hours",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    return ({"step": "launch_worker", "status": "ok",
+             "worker_launched": True,
+             "epic_key": epic_key,
+             "start_stage_num": start_stage_num,
+             "repo": repo}, errors)
+
+
+def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]:
+    """Close GH issues for epics whose feature PRs are merged. Returns (log_entry, errors)."""
+    errors = []
+    epics_checked = 0
+    epics_closed = 0
+    epics_skipped = 0
+    base_branch = config.get("base_branch", "main")
+
+    for project in config["projects"]:
+        repo = project["repo"]
+        cmd = [_find_script("gh-list-epics.sh"), repo, "state:awaiting-final-review"]
+        try:
+            stdout, _ = run_script(cmd, dry_run=False)
+            epics = json.loads(stdout)
+        except (RuntimeError, json.JSONDecodeError) as e:
+            errors.append(_make_error("close_completed_epics", "list_epics_failed", str(e),
+                                      "retried on the next run", repo=repo))
+            continue
+
+        for epic in epics:
+            number = epic["number"]
+            epic_key = epic["epic_key"]
+            epics_checked += 1
+
+            cmd_state = [_find_script("epic-pr-state.sh"), repo, base_branch, epic_key]
+            try:
+                stdout_state, _ = run_script(cmd_state, dry_run=False)
+                pr_info = json.loads(stdout_state)
+                pr_state = pr_info.get("state")
+            except (RuntimeError, json.JSONDecodeError) as e:
+                errors.append(_make_error("close_completed_epics", "pr_state_failed", str(e),
+                                          "retried on the next run", repo=repo, issue=number))
+                epics_skipped += 1
+                continue
+
+            if pr_state != "merged":
+                epics_skipped += 1
+                continue
+
+            if dry_run:
+                print(f"[dry-run] would close {repo}#{number} ({epic_key})")
+                epics_closed += 1
+                continue
+
+            # Close the issue (already closed is not an error)
+            try:
+                proc = subprocess.run(
+                    ["gh", "api", "--method", "PATCH",
+                     f"/repos/wcjordan/{repo}/issues/{number}",
+                     "-f", "state=closed"],
+                    capture_output=True, text=True, timeout=30
+                )
+                if proc.returncode != 0 and "already" not in proc.stderr.lower():
+                    if "404" not in proc.stderr:
+                        raise RuntimeError(
+                            f"gh api exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
+                        )
+            except RuntimeError as e:
+                errors.append(_make_error("close_completed_epics", "gh_close_failed", str(e),
+                                          "retried on the next run", repo=repo, issue=number))
+                epics_skipped += 1
+                continue
+
+            # Remove state:awaiting-final-review label
+            try:
+                run_script([_find_script("gh-state-label.sh"), "remove", repo, str(number),
+                            "state:awaiting-final-review"], dry_run=False)
+            except RuntimeError as e:
+                errors.append(_make_error("close_completed_epics", "gh_label_failed", str(e),
+                                          "retried on the next run", repo=repo, issue=number))
+                epics_skipped += 1
+                continue
+
+            epics_closed += 1
+            print(f"Closed {repo}#{number} ({epic_key})")
+
+    entry = {
+        "step": "close_completed_epics",
+        "status": "ok" if not errors else "error",
+        "epics_checked": epics_checked,
+        "epics_closed": epics_closed,
+        "epics_skipped": epics_skipped,
+    }
+    return entry, errors
+
+
 def build_run_log(run_id: str, timestamp: str, config: dict | None,
                   steps: list, errors: list) -> dict:
     status = "failure" if errors else "success"
@@ -555,6 +841,39 @@ def main():
         errs = [_make_error("eval_planning_tasks", "shared_script_failed", str(e),
                             "retried on the next run")]
         planning_launched = False
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 7: create impl tasks (checklists for approved plans)
+    try:
+        entry, errs = step_create_impl_tasks(config, dry_run)
+    except Exception as e:
+        entry = {"step": "create_impl_tasks", "status": "error", "message": str(e)}
+        errs = [_make_error("create_impl_tasks", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 8: launch worker
+    try:
+        entry, errs = step_launch_worker(config, dry_run, planning_launched, seen_impl_warnings)
+    except Exception as e:
+        entry = {"step": "launch_worker", "status": "error", "message": str(e)}
+        errs = [_make_error("launch_worker", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 9: close completed epics
+    try:
+        entry, errs = step_close_completed_epics(config, dry_run)
+    except Exception as e:
+        entry = {"step": "close_completed_epics", "status": "error", "message": str(e)}
+        errs = [_make_error("close_completed_epics", "shared_script_failed", str(e),
+                            "retried on the next run")]
     steps.append(entry)
     errors.extend(errs)
     checkpoint()
