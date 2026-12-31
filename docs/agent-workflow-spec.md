@@ -2,7 +2,7 @@
 
 ## Overview
 
-A multi-agent system for autonomously picking up, planning, and implementing development tasks. The system is orchestrated by a **Majordomo agent** that runs on a schedule, evaluates work across projects, and launches **worker agents** to execute implementation tasks. A separate **planning agent** handles ticket grooming through an iterative human Q&A loop.
+A multi-agent system for autonomously picking up, planning, and implementing development tasks. The system is orchestrated by a **Majordomo script** (`shared/majordomo.py`) that runs on a schedule, evaluates work across projects, and launches **worker agents** to execute implementation tasks. A separate **planning agent** handles ticket grooming through an iterative human Q&A loop.
 
 For repo structure, see [`GETTING_AROUND.md`](GETTING_AROUND.md). For branching model and task prioritization, see [`WORKFLOWS.md`](WORKFLOWS.md). For planned future work, see [`FUTURE_WORK.md`](FUTURE_WORK.md).
 
@@ -36,11 +36,11 @@ After each worker exits, `shared/publish-stage.sh` folds the worker's commits in
 
 ### Idle Skip
 
-`shared/check-work-needed.py` runs before each Majordomo run and skips launching Claude when no step has anything to act on.
+`shared/majordomo.py` checks GitHub state inline at each step and skips that step when there is nothing to do. The script exits 0 and does nothing when the schedule window is not active, the usage limit is reached, or no GH issues need action. No separate check-before-launch step is needed.
 
 ### Feature → Main PRs
 
-Each Epic has one feature→main PR, opened as a draft after its first stage. When all stages are done, Majordomo finalizes it and marks it ready for review. Before doing so, it reviews planning and research documents for context worth preserving, updates general docs as appropriate, then deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch so planning artifacts do not land on the base branch.
+Each Epic has one feature→main PR, opened as a draft after its first stage. When all stages are done, Majordomo runs `shared/run-finalizer.py`, which uses Claude to review planning and research documents for context worth preserving, updates general docs as appropriate, writes the final PR title and body, then deletes `docs/planning/<EPIC_KEY>-spec.md` and `docs/research/<EPIC_KEY>/` from the feature branch so planning artifacts do not land on the base branch. An epic with the `needs-input` label is not finalized until the label is removed.
 
 ### State Tracking
 
@@ -60,17 +60,17 @@ A Claude Code cloud scheduled task runs weekly (Mondays at 09:07 UTC). It detect
 
 ---
 
-## Majordomo Run Sequence (Steps 1–10)
+## Majordomo Run Sequence
 
-The full step-by-step instructions live in `majordomo/system-prompt.md`. Summary:
+`shared/majordomo.py` runs these steps on each invocation:
 
-1. Load config from `shared/config.yaml`
-2. Check schedule and usage limits
-3. Poll GitHub Issues → apply `pipeline-ingested`, `state:planning` and priority labels
-4. *(skipped: the worker job publishes stages)*
-5. Evaluate `state:planning` issues → launch planning agent if applicable (subject to planning priority guard)
-6. Plan Approval Spinoff → create the stage checklist from approved spec docs
-7. *(skipped: checklist order determines the next stage)*
-8. Launch worker for the top ready epic via `shared/gh-list-impl-ready.sh`
-9. Finalize feature→main PRs for epics in `state:awaiting-final-review` (includes doc review/cleanup)
-10. Close completed epics' issues after the feature PR merges
+1. `load_config` — load and validate `shared/config.yaml`
+2. `schedule_check` — exit early if outside the configured schedule window
+3. `usage_check` — check Claude usage; skip agent launches if over the limit (maintenance steps still run)
+4. Run `shared/requeue-planning.sh` and `shared/advance-finished-epics.sh`
+5. `poll_gh_issues` — ingest new GH issues: apply `pipeline-ingested`, `state:planning` and priority labels
+6. `eval_planning_tasks` — evaluate `state:planning` issues and launch at most one planning agent (subject to the priority guard)
+7. `create_impl_tasks` — create stage checklists for `state:plan-awaiting-review` epics whose plan PRs merged
+8. `launch_worker` — launch a worker for the top ready epic via `shared/gh-list-impl-ready.sh` (skipped if a planner launched)
+9. `check_story_completion` — finalize `state:awaiting-final-review` epics (runs `shared/run-finalizer.py`; skips `needs-input` epics)
+10. `close_completed_epics` — close epics whose feature PRs have merged
