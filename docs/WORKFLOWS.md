@@ -32,6 +32,8 @@ using an Implementation Stages checklist in the issue body.
 | `epic-key:<key>` | An explicit epic key set when the key was not derived from the issue title |
 | `P0`–`P4` | Priority (`P0` is highest); `P2` is applied at ingestion if none is set |
 | `backlog`, `skip` | Majordomo ignores the issue |
+| `pipeline-failure` | Filed by the sweep job for a recurring pipeline failure; remove `backlog` to have it planned, or close as not planned to mute it permanently |
+| `pipeline-heartbeat` | Marks the issue used as a heartbeat by the sweep; never ingested by Majordomo (`skip`) |
 
 If the worker hits a blocker requiring human input, it applies the `needs-input` label to the GH Issue
 and releases the `stage-in-progress` claim so it can be re-claimed once the human resolves the blocker.

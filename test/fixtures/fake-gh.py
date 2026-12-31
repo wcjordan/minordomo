@@ -52,8 +52,13 @@ def rest_issue(number, issue):
 
 def cli_issue(number, issue):
     """Shape returned by `gh issue list --json`."""
+    user = issue.get("user", "wcjordan")
+    if user.endswith("[bot]"):
+        author = {"login": f"app/{user[:-len('[bot]')]}", "is_bot": True}
+    else:
+        author = {"login": user, "is_bot": False}
     return {"number": int(number), "title": issue["title"],
-            "author": {"login": issue.get("user", "wcjordan"), "is_bot": False},
+            "author": author,
             "labels": [{"name": name} for name in issue["labels"]],
             "url": f"https://github.com/wcjordan/<repo>/issues/{number}",
             "state": issue.get("state", "OPEN").upper()}

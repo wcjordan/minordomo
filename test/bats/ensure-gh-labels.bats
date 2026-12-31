@@ -5,11 +5,13 @@ load fake-gh
 
 setup() { setup_fake_gh '{"chalk":{"labels":["bug"]}}'; }
 
-@test "creates all 7 pipeline labels" {
+@test "creates all 9 pipeline labels" {
     run "$REPO_ROOT/shared/ensure-gh-labels.sh" chalk
     [ "$status" -eq 0 ]
-    [ "$(gh_state '.chalk.labels | length')" -eq 8 ]
+    [ "$(gh_state '.chalk.labels | length')" -eq 10 ]
     [ "$(gh_state '.chalk.labels | index("state:blocked-untrusted-edit") != null')" = true ]
+    [ "$(gh_state '.chalk.labels | index("backlog") != null')" = true ]
+    [ "$(gh_state '.chalk.labels | index("pipeline-failure") != null')" = true ]
 }
 
 @test "second run succeeds and creates nothing" {
@@ -25,7 +27,7 @@ setup() { setup_fake_gh '{"chalk":{"labels":["bug"]}}'; }
     setup_fake_gh '{"chalk":{"labels":["pipeline-ingested","state:planning"]}}'
     run "$REPO_ROOT/shared/ensure-gh-labels.sh" chalk
     [ "$status" -eq 0 ]
-    [ "$(grep -c POST "$GH_CALLS")" -eq 5 ]
+    [ "$(grep -c POST "$GH_CALLS")" -eq 7 ]
 }
 
 @test "exits non-zero if labels can't be listed or created" {
