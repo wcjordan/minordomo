@@ -72,6 +72,7 @@ minordomo/
 │   ├── sweep-stale-tasks.sh — Releases stale stage claims; run by minordomo-sweep
 │   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
 │   ├── failed-runs.py      — Reads failed Jenkins builds and classifies them into problems
+│   ├── failure_report.py   — Pure-function module: redaction, issue title/body/runs-comment generation for pipeline-failure issues
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
