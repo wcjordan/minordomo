@@ -88,6 +88,9 @@ timestamps {
                                                     claude -p "$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
                                                         > "$STAGE_OUTPUT" || CLAUDE_EXIT=$?
                                                     python3 "$SHARED/report-token-usage.py" "$STAGE_OUTPUT" > "$STAGE_REPORT" || true
+                                                    if [ "$CLAUDE_EXIT" -ne 0 ]; then
+                                                        "$SHARED/write-worker-exit-error.sh" "$STAGE_REPORT" "$CLAUDE_EXIT"
+                                                    fi
                                                     exit $CLAUDE_EXIT
                                                 ''')
                                             }

@@ -91,7 +91,12 @@ pipeline {
                                 returnStdout: true
                             ).trim()
                             if (currentBuild.result == 'ABORTED') {
-                                output = output + (output ? '\n\n' : '') + '[run did not finish]'
+                                def runLog = sh(script: 'cat /tmp/run.log 2>/dev/null || true', returnStdout: true).trim()
+                                if (runLog) {
+                                    output = output + (output ? '\n\n' : '') + runLog + '\n\n[run did not finish]'
+                                } else {
+                                    output = output + (output ? '\n\n' : '') + '[run did not finish]'
+                                }
                             }
                             if (output) {
                                 currentBuild.description = output

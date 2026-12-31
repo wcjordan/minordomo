@@ -148,7 +148,7 @@ If at any point you hit an unresolvable blocker (missing context, contradictory 
    "$SHARED/apply-needs-input.sh" "$REPO" "$GH_ISSUE_NUMBER" "<clear explanation of what is blocking progress and what human input is required>"
    ```
 
-3. Emit the run log with `status: "failure"` and a clear `errors` entry describing the blocker.
+3. Emit the run log with `status: "failure"`, `"kind": "needs_input"` at the top level, and a clear `errors` entry describing the blocker.
 
 ---
 

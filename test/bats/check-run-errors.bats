@@ -114,3 +114,88 @@ setup() {
     run python3 "$SCRIPT" --transcript "/nonexistent/transcript.jsonl"
     [ "$status" -eq 0 ]
 }
+
+# --- --worker-failure flag ---
+
+@test "--worker-failure: failed tests step gives worker_tests/worker_failed" {
+    TMPFILE="$(mktemp)"
+    printf '%s\n' \
+        '{"status":"failure","steps":[{"step":"tests","status":"error","message":"make test exited 2: ..."}],"errors":["tests failed"]}' \
+        > "$TMPFILE"
+    run python3 "$SCRIPT" --worker-failure "$TMPFILE"
+    rm -f "$TMPFILE"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json,sys; d=json.load(sys.stdin)
+assert d['step'] == 'worker_tests', repr(d)
+assert d['kind'] == 'worker_failed', repr(d)
+"
+}
+
+@test "--worker-failure: needs_input at top level gives needs_input kind" {
+    TMPFILE="$(mktemp)"
+    printf '%s\n' \
+        '{"status":"failure","kind":"needs_input","steps":[{"step":"implement","status":"error","message":"blocked"}],"errors":[]}' \
+        > "$TMPFILE"
+    run python3 "$SCRIPT" --worker-failure "$TMPFILE"
+    rm -f "$TMPFILE"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json,sys; d=json.load(sys.stdin)
+assert d['kind'] == 'needs_input', repr(d)
+assert d['step'] == 'worker_implement', repr(d)
+"
+}
+
+@test "--worker-failure: needs_input in errors array gives needs_input kind" {
+    TMPFILE="$(mktemp)"
+    printf '%s\n' \
+        '{"status":"failure","steps":[{"step":"commit","status":"error","message":"x"}],"errors":[{"kind":"needs_input","step":"commit"}]}' \
+        > "$TMPFILE"
+    run python3 "$SCRIPT" --worker-failure "$TMPFILE"
+    rm -f "$TMPFILE"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json,sys; d=json.load(sys.stdin)
+assert d['kind'] == 'needs_input', repr(d)
+"
+}
+
+@test "--worker-failure: unknown step name gives worker_unknown" {
+    TMPFILE="$(mktemp)"
+    printf '%s\n' \
+        '{"status":"failure","steps":[{"step":"some_internal_step","status":"error","message":"x"}],"errors":["x"]}' \
+        > "$TMPFILE"
+    run python3 "$SCRIPT" --worker-failure "$TMPFILE"
+    rm -f "$TMPFILE"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json,sys; d=json.load(sys.stdin)
+assert d['step'] == 'worker_unknown', repr(d)
+assert d['kind'] == 'worker_failed', repr(d)
+"
+}
+
+@test "--worker-failure: missing file gives worker_unknown/worker_failed" {
+    run python3 "$SCRIPT" --worker-failure "/nonexistent/report.txt"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json,sys; d=json.load(sys.stdin)
+assert d['step'] == 'worker_unknown', repr(d)
+assert d['kind'] == 'worker_failed', repr(d)
+"
+}
+
+@test "--worker-failure: run log in markdown code block is classified" {
+    TMPFILE="$(mktemp)"
+    printf '=== Agent Output ===\n```json\n{"status":"failure","steps":[{"step":"read_spec","status":"error","message":"missing"}],"errors":["missing"]}\n```\n' \
+        > "$TMPFILE"
+    run python3 "$SCRIPT" --worker-failure "$TMPFILE"
+    rm -f "$TMPFILE"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json,sys; d=json.load(sys.stdin)
+assert d['step'] == 'worker_read_spec', repr(d)
+assert d['kind'] == 'worker_failed', repr(d)
+"
+}

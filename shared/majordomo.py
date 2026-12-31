@@ -73,12 +73,14 @@ def run_check(cmd: list, dry_run: bool = False, timeout: int = 120) -> tuple[int
 
 
 def _make_error(step: str, kind: str, message: str, next_action: str,
-                repo: str = None, issue: int = None) -> dict:
+                repo: str = None, issue: int = None, retried: bool = None) -> dict:
     err = {"step": step, "kind": kind, "message": message, "next": next_action}
     if repo is not None:
         err["repo"] = repo
     if issue is not None:
         err["issue"] = issue
+    if retried is False:
+        err["retried"] = False
     return err
 
 
