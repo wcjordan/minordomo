@@ -53,6 +53,7 @@ minordomo/
 │   ├── check-schedule.py   — Skips the run outside the configured schedule
 │   ├── check-usage.py      — Skips the run when weekly Claude usage is at the configured limit
 │   ├── requeue-planning.sh — Requeues issues whose planning session ended without a plan PR
+│   ├── majordomo.py        — Majordomo orchestration script (ingestion, planning); replaces the agent
 │   ├── check-work-needed.py — Skips Claude when Majordomo has nothing to do
 │   │
 │   │   # GitHub issue state
