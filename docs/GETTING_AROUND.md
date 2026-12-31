@@ -70,6 +70,8 @@ minordomo/
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
 │   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; called by majordomo.py
 │   ├── sweep-stale-tasks.sh — Releases stale stage claims; run by minordomo-sweep
+│   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
+│   ├── failed-runs.py      — Reads failed Jenkins builds and classifies them into problems
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
