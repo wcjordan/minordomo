@@ -20,7 +20,13 @@ Issue: https://github.com/wcjordan/minordomo/issues/457
   script checks the result, commits, pushes and updates the PR.
 - **REST for new GitHub calls.** Existing `gh pr` and `gh issue` calls in scripts stay, as `CLAUDE.md` says.
 
+- **Report every error instead of working around it.** The agent could improvise when something went wrong; the script
+  can't. Every problem fails the build and says what failed, where, and what happens next. The next run retries.
+
 ### Behaviour that changes on purpose
+
+- A failure in `requeue-planning.sh` or `advance-finished-epics.sh` now fails the build. Today it is only printed.
+- A Majordomo run that hits its time limit now sends the failure email. Today Jenkins marks it aborted and sends none.
 
 - The ingestion labels are added in one request, so a failure can't leave an issue ingested but without a state.
 - If launching a worker fails, its claim is released, so the next run retries. Today it waits for the 12-hour sweep.
@@ -83,6 +89,13 @@ Create `shared/majordomo.py [--dry-run] [--log-file <path>]`. Nothing calls it y
   code and stderr. Set `MAJORDOMO_DRY_RUN=1` for them in a dry run.
 - Print a readable line for each action and error. End with the run log as one line of JSON, in today's format:
   `run_id` (`BUILD_TAG`, or the time), `timestamp`, `status`, `config`, `steps` and `errors`.
+- Each entry in `errors` is an object with `step`, `repo` and `issue` (when known), `kind`, `message` and `next`.
+  `kind` is a short, stable name such as `planner_launch_failed`, with no numbers or other details that vary, so that
+  repeats of a problem can be matched. `message` has the command, its exit code and the end of its stderr. `next` says
+  what happens now, e.g. "retried on the next run" or "claim kept; the sweep releases it after 12 hours".
+- If there are errors, print a short summary of them first in the final output, before the run log. It becomes the start
+  of the failure email.
+- Never print environment variables or credentials in an error.
 - With `--log-file`, rewrite that file with the run log so far after each step, so a run that is killed still leaves one.
 - Exit 1 if there are any errors, otherwise 0. `status` is `failure` in the same cases.
 - A dry run sets `"dry_run": true` and lists what it would do in each step's `actions`. Later steps don't see the
@@ -93,15 +106,16 @@ Create `shared/majordomo.py [--dry-run] [--log-file <path>]`. Nothing calls it y
 1. `load_config`: validate `allowed_gh_users` and `projects` as the prompt does. If invalid, log the error and stop.
 2. `schedule_check`: run `check-schedule.py`. Stop successfully if it says so.
 3. `usage_check`: run `check-usage.py` and keep the result.
-4. Run `requeue-planning.sh` and `advance-finished-epics.sh`. Print their output. As today, a failure is a warning in the
-   step's entry and doesn't fail the run.
+4. Run `requeue-planning.sh` and `advance-finished-epics.sh`. Print their output. A failure is an
+   error, but the remaining steps still run.
 5. If usage is over the limit, stop successfully here.
 6. `poll_gh_issues`: for each issue from `list-new-issues.sh`, add `pipeline-ingested`, `state:planning` and, if it has no
    `P0`–`P4` label, `P2` in one request.
 7. `eval_planning_tasks`: launch at most one planner, following Step 5 of `majordomo/system-prompt.md`. Leave out
    `needs_input` issues, take the lowest priority number and then issue number, and defer if a ready epic has a strictly
    lower number. Add `state:plan-awaiting-review` and remove `state:planning` before calling `claude-trigger.sh`. If the
-   trigger fails, move the issue back. Post the session URL with `gh api`; a failure there is only a warning.
+   trigger fails, move the issue back. Post the session URL with `gh api`; a failure there is an
+   error, but doesn't undo the launch.
 
 For steps 2 and 3, only JSON with `"action": "exit"` means stop. A check that crashes also exits 1, and is an error.
 
@@ -126,6 +140,10 @@ Tests show that:
 - A crash in `check-schedule.py` is reported as an error, not treated as "outside the schedule"
 - A dry run makes no writes and calls no trigger
 - `check-run-errors.py` detects a failed run from the log file
+- A failed command's error has all the fields above, and two failures of the same type for different issues have the same
+  `kind`
+- An unexpected exception in one step is reported, and the later steps still run
+- A failure in `requeue-planning.sh` or `advance-finished-epics.sh` makes the run exit 1, and the later steps still run
 - `make test` passes
 
 ## Stage 3: Add checklists, worker launch and closing epics
@@ -236,6 +254,8 @@ Tests show that:
 - Pass `--dry-run` unless `BRANCH_NAME` is the base branch.
 - In `post`, run `notify-pr-discord.js` on the log file and set the build description. `check-run-errors.py` is no longer
   needed here, because the script exits 1 on errors.
+- Send the failure email for runs that are aborted, such as by the time limit, as well as for failed ones. If the script
+  was killed, build the description from its output so far and the log file, and say that the run did not finish.
 
 Delete what this replaces:
 
@@ -251,6 +271,7 @@ Update the comments that name `check-work-needed.py`, the deleted prompt or "Ste
 
 - The Jenkinsfile has no pipeline logic: no schedule, usage or work checks, and no call to `claude`
 - The job can only change anything when it runs on the base branch
+- A failed or timed-out run sends an email that starts with what went wrong
 - Nothing outside `docs/`, `CLAUDE.md` and `README.md` mentions `check-work-needed.py` or `majordomo/system-prompt.md`
 - `make test` passes
 
