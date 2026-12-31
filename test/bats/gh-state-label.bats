@@ -111,3 +111,35 @@ MOCK
     run "$REPO_ROOT/shared/gh-state-label.sh" set myrepo 42 "state:planning"
     [ "$status" -ne 0 ]
 }
+
+# ---------------------------------------------------------------------------
+# dry-run mode
+# ---------------------------------------------------------------------------
+
+@test "set: dry-run exits 0 and makes no POST" {
+    MAJORDOMO_DRY_RUN=1 run "$REPO_ROOT/shared/gh-state-label.sh" set myrepo 42 "state:planning"
+    [ "$status" -eq 0 ]
+    ! grep -qF "POST" "$GH_CALLS"
+}
+
+@test "remove: dry-run exits 0 and makes no DELETE" {
+    MAJORDOMO_DRY_RUN=1 run "$REPO_ROOT/shared/gh-state-label.sh" remove myrepo 42 "state:planning"
+    [ "$status" -eq 0 ]
+    ! grep -qF "DELETE" "$GH_CALLS"
+}
+
+@test "has: dry-run still reads labels (unchanged)" {
+    MAJORDOMO_DRY_RUN=1 run "$REPO_ROOT/shared/gh-state-label.sh" has myrepo 42 "state:planning"
+    [ "$status" -eq 0 ]
+    grep -qF "/repos/wcjordan/myrepo/issues/42/labels" "$GH_CALLS"
+}
+
+# ---------------------------------------------------------------------------
+# multi-label set
+# ---------------------------------------------------------------------------
+
+@test "set: three labels makes exactly one POST request" {
+    run "$REPO_ROOT/shared/gh-state-label.sh" set myrepo 42 "state:planning" "P2" "pipeline-ingested"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c "POST" "$GH_CALLS")" -eq 1 ]
+}

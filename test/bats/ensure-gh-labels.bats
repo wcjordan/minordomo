@@ -39,3 +39,9 @@ setup() { setup_fake_gh '{"chalk":{"labels":["bug"]}}'; }
     run "$REPO_ROOT/shared/ensure-gh-labels.sh"
     [ "$status" -ne 0 ]
 }
+
+@test "dry-run: exits 0 without calling any API" {
+    MAJORDOMO_DRY_RUN=1 run "$REPO_ROOT/shared/ensure-gh-labels.sh" chalk
+    [ "$status" -eq 0 ]
+    [ ! -s "$GH_CALLS" ]
+}

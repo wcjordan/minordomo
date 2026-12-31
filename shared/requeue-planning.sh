@@ -45,9 +45,13 @@ elif started:
     # Add the new label first, so a failure in between never leaves the issue without a state.
     "${SCRIPT_DIR}/gh-state-label.sh" set "$repo" "$number" state:planning || return 1
     "${SCRIPT_DIR}/gh-state-label.sh" remove "$repo" "$number" "$LABEL" || return 1
-    echo "Requeued ${repo}#${number} for planning (${reason})"
+    if [ "${MAJORDOMO_DRY_RUN:-}" = "1" ]; then
+        echo "Would requeue ${repo}#${number} for planning (${reason})"
+    else
+        echo "Requeued ${repo}#${number} for planning (${reason})"
+    fi
 
-    if [ "$reason" = "stale" ]; then
+    if [ "$reason" = "stale" ] && [ "${MAJORDOMO_DRY_RUN:-}" != "1" ]; then
         gh api --method POST "/repos/wcjordan/${repo}/issues/${number}/comments" \
             -f "body=The planning session started over 12 hours ago and has not opened a plan PR, so it probably crashed. Majordomo will start a new one." \
             > /dev/null || echo "WARN: could not comment on ${repo}#${number}" >&2

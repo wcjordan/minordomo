@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""A small stateful stand-in for `gh api`, for tests of the GitHub issue tracking scripts.
+"""A small stateful stand-in for `gh`, for tests of the GitHub issue tracking scripts.
 
 Unlike a canned mock it returns GitHub's real response shapes (REST issues have "user", not "author"),
 runs the caller's --jq filter with jq, fails the way gh does (JSON on stdout, message on stderr), and
 applies writes, so tests can check the resulting labels and body.
 
 State is the JSON file $GH_STATE: {"<repo>": {"labels": [...], "refs": [...], "pulls": [...], "issues":
-{"<n>": {"title", "user", "state", "body", "labels", "editor", "edited_at", "timeline", "comments"}}}}
+{"<n>": {"title", "user", "state", "body", "labels", "editor", "edited_at", "timeline", "comments"}},
+"contents": {"<path>": "<text>"}}}
 Every call is appended to $GH_CALLS. If $GH_FAIL is set, calls containing that text fail with HTTP 502.
+
+Non-api commands supported: issue list, pr list, pr create, pr ready.
 """
 import json
 import os
@@ -32,28 +35,6 @@ def fail(status, message, **body):
 
 if os.environ.get("GH_FAIL") and os.environ["GH_FAIL"] in " ".join(args):
     fail(502, "Bad Gateway")
-if args[0] != "api":
-    sys.exit(f"fake gh: only `gh api` is supported: {args}")
-
-method, path, jq, fields = "GET", None, None, {}
-it = iter(args[1:])
-for arg in it:
-    if arg in ("--method", "-X"):
-        method = next(it)
-    elif arg in ("-f", "-F"):
-        key, value = next(it).split("=", 1)
-        fields[key] = value
-    elif arg == "--input":
-        with open(next(it)) as f:
-            fields = json.load(f)
-    elif arg == "--jq":
-        jq = next(it)
-    elif arg in ("--paginate",):
-        pass
-    elif arg.startswith("-"):
-        sys.exit(f"fake gh: unsupported flag {arg}")
-    else:
-        path = arg
 
 
 def now():
@@ -67,6 +48,185 @@ def rest_issue(number, issue):
     if issue.get("is_pr"):
         result["pull_request"] = {}
     return result
+
+
+def cli_issue(number, issue):
+    """Shape returned by `gh issue list --json`."""
+    return {"number": int(number), "title": issue["title"],
+            "author": {"login": issue.get("user", "wcjordan"), "is_bot": False},
+            "labels": [{"name": name} for name in issue["labels"]],
+            "url": f"https://github.com/wcjordan/<repo>/issues/{number}",
+            "state": issue.get("state", "OPEN").upper()}
+
+
+def cli_pr(pull):
+    """Shape returned by `gh pr list --json`."""
+    raw_state = pull.get("state", "OPEN")
+    if raw_state.upper() == "OPEN":
+        cli_state = "OPEN"
+    elif pull.get("merged") or raw_state.upper() == "MERGED":
+        cli_state = "MERGED"
+    else:
+        cli_state = "CLOSED"
+    return {"number": pull.get("number", 0),
+            "url": pull.get("url", f"https://github.com/wcjordan/repo/pull/{pull.get('number', 0)}"),
+            "state": cli_state,
+            "isDraft": pull.get("isDraft", False),
+            "title": pull.get("title", ""),
+            "headRefName": pull.get("head", ""),
+            "baseRefName": pull.get("base", "")}
+
+
+def save_state():
+    with open(os.environ["GH_STATE"], "w") as f:
+        json.dump(state, f)
+
+
+def handle_non_api():
+    """Handle non-`gh api` subcommands like `gh issue list`, `gh pr list`, etc."""
+    subcmd = args[0]
+    action = args[1] if len(args) > 1 else ""
+
+    # Parse flags
+    opts = {}
+    it = iter(args[2:])
+    pos = []
+    for arg in it:
+        if arg.startswith("--"):
+            key = arg[2:]
+            if key in ("repo", "base", "head", "state", "limit", "json", "body-file",
+                       "title", "draft", "assignee", "label"):
+                opts[key] = next(it)
+            elif key in ("paginate",):
+                pass
+            else:
+                # single-value flags we don't know: skip next
+                try:
+                    next(it)
+                except StopIteration:
+                    pass
+        elif not arg.startswith("-"):
+            pos.append(arg)
+
+    repo_path = opts.get("repo", "")
+    repo_name = repo_path.split("/")[-1] if "/" in repo_path else repo_path
+    repo = state.setdefault(repo_name, {})
+
+    if subcmd == "issue" and action == "list":
+        issues = repo.get("issues", {})
+        filter_state = opts.get("state", "open")
+        result = []
+        for n, i in issues.items():
+            istate = i.get("state", "open")
+            if filter_state not in ("all", istate):
+                continue
+            entry = cli_issue(n, i)
+            # Fix url to use real repo name
+            entry["url"] = f"https://github.com/wcjordan/{repo_name}/issues/{n}"
+            result.append(entry)
+        save_state()
+        print(json.dumps(result))
+        return
+
+    if subcmd == "pr" and action == "list":
+        pulls = repo.get("pulls", [])
+        filter_state = opts.get("state", "open")
+        filter_base = opts.get("base")
+        filter_head = opts.get("head")
+        result = []
+        for p in pulls:
+            pstate = p.get("state", "open")
+            merged = p.get("merged", False)
+            if merged:
+                pstate_match = "merged"
+            else:
+                pstate_match = pstate
+            if filter_state != "all" and pstate_match != filter_state.lower():
+                continue
+            if filter_base and p.get("base") != filter_base:
+                continue
+            if filter_head and p.get("head") != filter_head:
+                continue
+            result.append(cli_pr(p))
+        save_state()
+        print(json.dumps(result))
+        return
+
+    if subcmd == "pr" and action == "create":
+        head = opts.get("head", "")
+        base = opts.get("base", "")
+        title = opts.get("title", "")
+        body = ""
+        body_file = opts.get("body-file")
+        if body_file:
+            with open(body_file) as f:
+                body = f.read()
+        pulls = repo.setdefault("pulls", [])
+        num = max((p.get("number", 0) for p in pulls), default=0) + 1
+        url = f"https://github.com/wcjordan/{repo_name}/pull/{num}"
+        pulls.append({"number": num, "url": url, "state": "OPEN", "isDraft": False,
+                      "head": head, "base": base, "title": title, "body": body})
+        save_state()
+        print(url)
+        return
+
+    if subcmd == "pr" and action == "ready":
+        # `gh pr ready <number> --repo ...`
+        number = int(pos[0]) if pos else None
+        if number is None:
+            sys.exit("fake gh: pr ready requires a PR number")
+        for p in repo.get("pulls", []):
+            if p.get("number") == number:
+                p["isDraft"] = False
+                break
+        save_state()
+        return
+
+    sys.exit(f"fake gh: unsupported non-api command: {args}")
+
+
+if args[0] != "api":
+    handle_non_api()
+    sys.exit(0)
+
+method, path, jq, fields, headers = "GET", None, None, {}, {}
+it = iter(args[1:])
+for arg in it:
+    if arg in ("--method", "-X"):
+        method = next(it)
+    elif arg in ("-f",):
+        key, value = next(it).split("=", 1)
+        if key in fields:
+            existing = fields[key]
+            fields[key] = (existing if isinstance(existing, list) else [existing]) + [value]
+        else:
+            fields[key] = value
+    elif arg in ("-F",):
+        key, value = next(it).split("=", 1)
+        if value.startswith("@"):
+            with open(value[1:]) as fh:
+                value = fh.read()
+        if key in fields:
+            existing = fields[key]
+            fields[key] = (existing if isinstance(existing, list) else [existing]) + [value]
+        else:
+            fields[key] = value
+    elif arg == "--input":
+        with open(next(it)) as f:
+            fields = json.load(f)
+    elif arg == "--jq":
+        jq = next(it)
+    elif arg in ("-H", "--header"):
+        header_line = next(it)
+        if ":" in header_line:
+            k, v = header_line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    elif arg in ("--paginate",):
+        pass
+    elif arg.startswith("-"):
+        sys.exit(f"fake gh: unsupported flag {arg}")
+    else:
+        path = arg
 
 
 def respond():
@@ -100,6 +260,35 @@ def respond():
     if rest == "commits":
         return [{"commit": {"message": m}} for m in repo.get("commits", [])]
 
+    if match := re.fullmatch(r"pulls/(\d+)", rest):
+        number = match.group(1)
+        pull = next((p for p in repo.get("pulls", []) if str(p.get("number", "")) == number), None)
+        if pull is None:
+            fail(404, "Not Found")
+        if method == "PATCH":
+            for k in ("title", "body", "draft"):
+                if k in fields:
+                    pull[k] = fields[k]
+            if "draft" in fields:
+                pull["isDraft"] = fields["draft"]
+            return {"number": int(number), "url": pull.get("url", "")}
+        fail(422, f"unhandled method {method} on pulls/{number}")
+
+    if rest.startswith("contents/"):
+        content_path = rest[len("contents/"):]
+        ref = query.get("ref", "HEAD")
+        contents = repo.get("contents", {})
+        content = contents.get(f"{content_path}@{ref}") or contents.get(content_path)
+        if content is None:
+            fail(404, "Not Found")
+        accept = headers.get("accept", "")
+        if "raw" in accept:
+            print(content, end="")
+            return None
+        import base64
+        encoded = base64.b64encode(content.encode()).decode()
+        return {"content": encoded, "encoding": "base64", "path": content_path}
+
     number, _, sub = re.fullmatch(r"issues/(\d+)(/(.*))?", rest).groups()
     sub = rest.partition(f"issues/{number}")[2].lstrip("/")
     issue = issues.get(number) or fail(404, "Not Found")
@@ -116,10 +305,12 @@ def respond():
     if sub == "labels" and method == "GET":
         return [{"name": label} for label in issue["labels"]]
     if sub == "labels":
-        label = fields["labels[]"]
-        if label not in issue["labels"]:
-            issue["labels"].append(label)
-            timeline.append({"event": "labeled", "created_at": now(), "label": {"name": label}})
+        label_val = fields["labels[]"]
+        labels_to_add = label_val if isinstance(label_val, list) else [label_val]
+        for label in labels_to_add:
+            if label not in issue["labels"]:
+                issue["labels"].append(label)
+                timeline.append({"event": "labeled", "created_at": now(), "label": {"name": label}})
         return []
     if sub.startswith("labels/") and method == "DELETE":
         label = unquote(sub.partition("/")[2])
@@ -133,9 +324,12 @@ def respond():
     sys.exit(f"fake gh: unhandled: {method} {path}")
 
 
-output = json.dumps(respond())
+output = respond()
 with open(os.environ["GH_STATE"], "w") as f:
     json.dump(state, f)
+if output is None:
+    sys.exit(0)
+output = json.dumps(output)
 if jq:
     sys.exit(subprocess.run(["jq", "-r", "-c", jq], input=output, text=True).returncode)
 print(output)

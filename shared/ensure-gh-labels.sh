@@ -7,6 +7,8 @@ set -euo pipefail
 
 REPO="${1:?Usage: ensure-gh-labels.sh <repo>}"
 
+if [ "${MAJORDOMO_DRY_RUN:-}" = "1" ]; then exit 0; fi
+
 LABELS=(
     "pipeline-ingested"
     "stage-in-progress"

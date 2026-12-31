@@ -47,3 +47,11 @@ labels() { gh_state '.chalk.issues["5"].labels | join(",")'; }
     mv "$GH_STATE.new" "$GH_STATE"; advance
     [ "$status" -ne 0 ]; [ "$(labels)" = "$FINAL" ]
 }
+
+@test "dry-run: prints Would move, makes no writes, labels unchanged" {
+    epic x
+    MAJORDOMO_DRY_RUN=1 advance
+    [ "$status" -eq 0 ]; [ "$(labels)" = "$IMPL" ]
+    [[ "$output" == *"Would move chalk#5 to final review"* ]]
+    ! grep -qE '\-\-method (POST|PATCH|DELETE)' "$GH_CALLS"
+}

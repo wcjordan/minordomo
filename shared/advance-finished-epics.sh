@@ -30,7 +30,11 @@ check_epic() {
     # Add the new label first, so a failure in between never leaves the issue without a state.
     "${SCRIPT_DIR}/gh-state-label.sh" set "$repo" "$number" state:awaiting-final-review || return 1
     "${SCRIPT_DIR}/gh-state-label.sh" remove "$repo" "$number" state:implementing || return 1
-    echo "Moved ${repo}#${number} to final review (all stages were already done)"
+    if [ "${MAJORDOMO_DRY_RUN:-}" = "1" ]; then
+        echo "Would move ${repo}#${number} to final review (all stages were already done)"
+    else
+        echo "Moved ${repo}#${number} to final review (all stages were already done)"
+    fi
 }
 
 REPOS=$(python3 -c "
