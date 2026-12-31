@@ -225,3 +225,19 @@ guard() {
     [ "$status" -eq 0 ]
 }
 
+# ---------------------------------------------------------------------------
+# Long-command tests: guard must work even when the command text is large
+# ---------------------------------------------------------------------------
+
+@test "blocks git push --force followed by large padding" {
+    padding=$(printf '\\n# padding line%.0s' {1..13000})
+    run guard "git push --force origin main${padding}"
+    [ "$status" -eq 2 ]
+}
+
+@test "allows git push without force followed by large padding" {
+    padding=$(printf '\\n# padding line%.0s' {1..13000})
+    run guard "git push origin main${padding}"
+    [ "$status" -eq 0 ]
+}
+

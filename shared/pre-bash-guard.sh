@@ -30,8 +30,9 @@ block() {
     exit 2
 }
 
+# Not a pipe: grep -q exits at the first match, and with pipefail the writer's SIGPIPE would turn that match into a miss.
 matches() {
-    echo "$COMMAND" | grep -qE "$1"
+    grep -qE "$1" <<< "$COMMAND"
 }
 
 # BEGIN GENERATED SECTION - do not edit manually, run shared/generate-safety-rules.sh
