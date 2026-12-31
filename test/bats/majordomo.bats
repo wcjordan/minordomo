@@ -1268,3 +1268,21 @@ EOF
     ! grep -qE "(POST|PATCH|DELETE)" "$GH_CALLS"
     [[ "$(get_field dry_run)" == "True" ]]
 }
+
+# ---------------------------------------------------------------------------
+# Real scripts (the tests above replace them with executable mocks)
+# ---------------------------------------------------------------------------
+
+@test "every shared script majordomo.py runs exists and is executable" {
+    local names name failed=0
+    names="$(grep -oE '_find_script\("[^"]+"\)|\("[a-z-]+\.(sh|py)", "' "$SCRIPT" \
+        | grep -oE '[a-z-]+\.(sh|py)' | sort -u)"
+    [[ "$names" == *check-schedule.py* && "$names" == *requeue-planning.sh* ]]
+    for name in $names; do
+        if [ ! -x "$REPO_ROOT/shared/$name" ]; then
+            echo "not executable: shared/$name"
+            failed=1
+        fi
+    done
+    [ "$failed" -eq 0 ]
+}
