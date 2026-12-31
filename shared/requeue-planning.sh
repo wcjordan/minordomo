@@ -5,7 +5,7 @@
 #   - the session asked questions: needs-input is set, or was set after the session started and has
 #     since been removed by a human (Majordomo won't plan the issue while needs-input is set); or
 #   - the session started over 12 hours ago, so it must have crashed. Also posts a comment.
-# Run from majordomo/Jenkinsfile before check-work-needed.py.
+# Run by majordomo.py before ingestion and planning steps.
 # Usage: requeue-planning.sh
 # Exits 1 if any issue could not be checked; the others are still processed.
 

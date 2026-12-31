@@ -694,6 +694,33 @@ EOF
     [[ "$(get_step_field launch_worker worker_launched)" == "True" ]]
 }
 
+@test "create_impl_tasks: plan PR not merged leaves epic alone" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "10":{"title":"My Epic","labels":["state:plan-awaiting-review","P2","pipeline-ingested"],"state":"open","body":""}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-my_epic-10"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    # plan-pr-state.sh returns "open" (not merged)
+    cat > "$MOCKS/plan-pr-state.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "open"
+EOF
+    chmod +x "$MOCKS/plan-pr-state.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field create_impl_tasks checklists_created)" == "0" ]]
+    # Labels should be unchanged
+    LABELS=$(gh_state '.chalk.issues["10"].labels | join(",")')
+    [[ "$LABELS" == *"state:plan-awaiting-review"* ]]
+    [[ "$LABELS" != *"state:implementing"* ]]
+}
+
 @test "malformed spec is error for that epic only, labels unchanged" {
     setup_fake_gh '{"chalk":{"issues":{
         "10":{"title":"My Epic","labels":["state:plan-awaiting-review","P2","pipeline-ingested"],"state":"open","body":""}

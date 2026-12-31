@@ -971,7 +971,7 @@ def main():
     errors.extend(errs)
     checkpoint()
 
-    # Step 9: finalize epics whose PR is not yet ready
+    # Finalize epics whose PR is not yet ready
     # Pre-append a placeholder so progress checkpoints write the URL immediately.
     check_story_placeholder: dict = {
         "step": "check_story_completion",

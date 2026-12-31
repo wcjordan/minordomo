@@ -101,7 +101,7 @@ else
         || fail "could not push ${FEATURE_BRANCH}"
 fi
 
-# Not fatal: the next stage retries, and Majordomo Step 9 opens the PR if none exists by the end.
+# Not fatal: the next stage retries, and run-finalizer.py opens the PR if none exists by the end.
 PR_URL=$("${SCRIPT_DIR}/ensure-epic-pr.sh" "$REPO" "$BASE_BRANCH" "$EPIC_KEY" "$GH_ISSUE_NUMBER") || {
     echo "publish-stage: WARNING: could not open the draft PR for ${FEATURE_BRANCH}" >&2
     PR_URL=""

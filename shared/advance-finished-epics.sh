@@ -4,7 +4,7 @@
 # still state:implementing, so without this one stays stuck if the worker job died before changing
 # the labels, or the change failed.
 # Leaves out epics with a stage-in-progress claim (a job may still be publishing) or needs-input.
-# Run from majordomo/Jenkinsfile before check-work-needed.py.
+# Run by majordomo.py before ingestion and planning steps.
 # Usage: advance-finished-epics.sh
 # Exits 1 if any epic could not be checked; the others are still processed.
 
