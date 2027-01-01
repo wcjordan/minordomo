@@ -306,3 +306,56 @@ assert any('publish_stage' in k for k in keys), f'Expected publish_stage in {key
 assert not any('unknown' in k for k in keys), f'Found unknown in {keys}'
 "
 }
+
+@test "failed-runs: sweep setup failure classified as minordomo-sweep/setup/job_failed" {
+    TMP_DIR="$BATS_TEST_TMPDIR"
+    mkdir -p "$TMP_DIR/responses"
+
+    cat > "$TMP_DIR/config.yaml" << 'EOF'
+projects:
+  - repo: minordomo
+base_branch: main
+failure_issues:
+  window_days: 7
+  min_runs: 2
+  max_new_per_sweep: 3
+  max_open: 10
+EOF
+    export FAILED_RUNS_CONFIG_PATH="$TMP_DIR/config.yaml"
+
+    NOW="2026-01-10T12:00:00Z"
+    TS="1767621600000"  # 2026-01-05T14:00:00Z — within 7-day window
+
+    # Description that write-job-error.sh produces for a sweep setup failure (setup/job_failed)
+    SWEEP_SETUP_DESC='{"status":"failure","errors":[{"step":"setup","kind":"job_failed","message":"setup failed","next":"check the build log","retried":false}]}'
+
+    cat > "$TMP_DIR/jenkins-get.sh" << FAKE
+#!/usr/bin/env bash
+path="\$1"
+key="\${path//\//_}"
+response_file="${TMP_DIR}/responses/\${key}"
+[[ -f "\$response_file" ]] && cat "\$response_file" && exit 0
+echo "ERROR: Jenkins GET returned HTTP 404 for path '\${path}'" >&2; exit 1
+FAKE
+    chmod +x "$TMP_DIR/jenkins-get.sh"
+    export PATH="$TMP_DIR:$PATH"
+
+    for job in minordomo-steps majordomo; do
+        printf '{"lastBuild":null}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
+    done
+    printf '{"lastBuild":{"number":1}}\n' \
+        > "$TMP_DIR/responses/job_minordomo-sweep_job_main_api_json"
+    python3 -c "import json,sys; print(json.dumps({'number':1,'url':'https://j/1/','result':'FAILURE','timestamp':int(sys.argv[1]),'building':False,'description': sys.argv[2], 'actions': []}))" \
+        "$TS" "$SWEEP_SETUP_DESC" > "$TMP_DIR/responses/job_minordomo-sweep_job_main_1_api_json"
+
+    run python3 "$REPO_ROOT/shared/failed-runs.py" --now "$NOW"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json, sys
+data = json.loads(sys.stdin.read())
+probs = data['problems']
+keys = [p['key'] for p in probs]
+assert any('setup' in k and 'job_failed' in k for k in keys), f'Expected setup/job_failed in {keys}'
+assert not any('unknown' in k for k in keys), f'Found unknown in {keys}'
+"
+}

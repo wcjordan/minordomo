@@ -48,12 +48,15 @@ GitHub Issues are the pipeline's state store: `state:` labels hold each epic's s
 
 ### Stale Task Sweep
 
-A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/run-sweep.sh` on a cron schedule (every 4 hours, on `main` only). `run-sweep.sh` runs two steps in sequence, even if the first fails, and exits non-zero if either step fails:
+A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/run-sweep.sh` on a cron schedule (every 4 hours, on `main` only). `run-sweep.sh` runs three steps in sequence, even if an earlier one fails, and exits non-zero if any step fails:
 
 1. **`shared/sweep-stale-tasks.sh`** — releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. Comment failures are logged but do not block the release. This script always exits 0 (partial success is better than aborting).
 2. **`shared/file-failure-issues.py`** — reads recent failed Jenkins runs, classifies them into problems, and files or updates GitHub issues with the labels `backlog` and `pipeline-failure` for problems that recur. Also checks whether Majordomo has stopped running. On non-base branches, runs with `--dry-run` and writes nothing to GitHub.
+3. **`shared/update-heartbeat.sh`** — updates the pipeline heartbeat GitHub issue with the current timestamp, so `check-heartbeat.sh` can detect if the sweep stops running.
 
-The build description is set from the run log written by `file-failure-issues.py`, so later sweeps can match the sweep's own errors. The job sends a failure email on both `FAILURE` and `ABORTED` outcomes.
+After `file-failure-issues.py` runs, `run-sweep.sh` appends a structured error entry to the run log for any script that failed: step `stale_sweep` or `heartbeat`, kind `script_failed`. If the filer itself failed without writing a log, a `file_issues/script_failed` entry is appended first. The Jenkinsfile `post` block detects a missing or empty log on failure (indicating a setup error) and writes a `setup/job_failed` entry before setting the build description.
+
+The build description is set from the run log, so later sweeps can match the sweep's own errors. The job sends a failure email on both `FAILURE` and `ABORTED` outcomes.
 
 `failed-runs.py` classifies each failed build by reading the structured run log from `currentBuild.description`. When no run log is present, it falls back to the Jenkins Workflow API (`wfapi/describe`) to look up the name of the failed pipeline stage. Stage name lookup requires the Jenkins plugin **"Pipeline: REST API"** (`pipeline-rest-api`); without it, `wfapi/describe` returns HTTP 404 and the stage is classified as `unknown`. A failed `wfapi` request is recorded as a warning in the output (not an error), so the sweep exits 0 and the warning appears in the `read_jenkins` step of the sweep's run log.
 
