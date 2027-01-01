@@ -93,6 +93,7 @@ minordomo/
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
 │   ├── apply-needs-input.sh — Pauses an epic with a question for a human
 │   ├── worker-error-exit.sh — Worker error exit: label, comment, release the claim
+│   ├── handle-worker-exit.py — Handles a failed claude exit: saves partial work, posts a comment, conditionally releases the claim
 │   ├── write-job-error.sh  — Appends a structured run-log error for setup and job-level failures
 │   ├── write-worker-exit-error.sh — Appends a structured run-log error when claude exits non-zero
 │   ├── collect-stage-reports.sh — Joins job-error and per-stage reports; fires Discord notifications
