@@ -1,10 +1,12 @@
 #!/usr/bin/env bats
-# Structural tests for minordomo-steps/Jenkinsfile and failed-runs.py integration.
+# Structural tests for minordomo-steps/Jenkinsfile, shared/agent-pipeline.Jenkinsfile,
+# vars/notifyFailure.groovy, and failed-runs.py integration.
 
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     export REPO_ROOT
     STEPS_JF="$REPO_ROOT/minordomo-steps/Jenkinsfile"
+    AGENT_JF="$REPO_ROOT/shared/agent-pipeline.Jenkinsfile"
 }
 
 # ---------------------------------------------------------------------------
@@ -45,6 +47,65 @@ for desc_idx in desc_indices:
             sys.exit(0)
 
 sys.exit("currentBuild.description is not set inside a finally block")
+PYEOF
+}
+
+@test "shared/agent-pipeline.Jenkinsfile: currentBuild.description is set inside a finally block" {
+    python3 - "$AGENT_JF" << 'PYEOF'
+import sys, re
+
+with open(sys.argv[1]) as f:
+    lines = f.readlines()
+
+finally_starts = [i for i, l in enumerate(lines) if 'finally {' in l]
+desc_indices   = [i for i, l in enumerate(lines) if 'currentBuild.description' in l and '=' in l]
+
+if not finally_starts:
+    sys.exit("No 'finally {' block found in Jenkinsfile")
+if not desc_indices:
+    sys.exit("No 'currentBuild.description =' found in Jenkinsfile")
+
+for desc_idx in desc_indices:
+    for finally_start in sorted(finally_starts, reverse=True):
+        if finally_start >= desc_idx:
+            continue
+        depth = 0
+        for i in range(finally_start, desc_idx):
+            stripped = re.sub(r'"[^"]*"', '""', lines[i])
+            stripped = re.sub(r"'[^']*'", "''", stripped)
+            depth += stripped.count('{') - stripped.count('}')
+        if depth > 0:
+            sys.exit(0)
+
+sys.exit("currentBuild.description is not set inside a finally block")
+PYEOF
+}
+
+@test "vars/notifyFailure.groovy: build URL is included with and without a description" {
+    python3 - "$REPO_ROOT/vars/notifyFailure.groovy" << 'PYEOF'
+import sys, re
+
+with open(sys.argv[1]) as f:
+    content = f.read()
+
+# Find the line that assigns 'body'
+body_lines = [l.strip() for l in content.splitlines() if 'def body' in l and 'BUILD_URL' in l]
+if not body_lines:
+    sys.exit("BUILD_URL not found in body assignment in notifyFailure.groovy")
+
+# Ensure BUILD_URL is not only in the ternary alternative (i.e., not just when no description).
+# After the fix, body is built by concatenation so BUILD_URL appears unconditionally.
+for line in body_lines:
+    # The fixed form uses + for concatenation; BUILD_URL must not be only in the ?: alternative.
+    # Check: if the line has ?: and BUILD_URL only appears after ?:, fail.
+    if '?:' in line:
+        before_ternary, after_ternary = line.split('?:', 1)
+        if 'BUILD_URL' not in before_ternary and '+' not in after_ternary:
+            sys.exit(f"BUILD_URL appears only in ternary alternative: {line}")
+    if '+' not in line and '?:' in line and 'BUILD_URL' in line:
+        sys.exit(f"BUILD_URL is only in fallback, not always included: {line}")
+
+print("OK: BUILD_URL is included unconditionally in the failure email body")
 PYEOF
 }
 
