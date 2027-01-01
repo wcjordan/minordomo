@@ -328,7 +328,40 @@ def runs_comment(
         existing_state = {}
 
     sorted_runs = sorted(runs, key=lambda r: (r.get('start_time', ''), r.get('number', 0)))
-    total = len(sorted_runs)
+
+    max_seen = dict(existing_state.get('max_seen', {}))
+
+    # Use incremental counting when we have a prior total and a job name to filter by.
+    # Without both, fall back to window-based counting (first write or old state format).
+    use_incremental = bool(job) and 'total' in existing_state
+
+    if use_incremental:
+        job_max = max_seen.get(job, 0)
+        new_runs = [r for r in sorted_runs if r.get('number', 0) > job_max]
+        total = existing_state['total'] + len(new_runs)
+
+        existing_recent = existing_state.get('recent', [])
+        new_entries = [
+            {'number': r['number'], 'url': r['url'], 'time': r.get('start_time', '')}
+            for r in new_runs
+        ]
+        merged = existing_recent + new_entries
+        merged.sort(key=lambda e: e.get('number', 0), reverse=True)
+        seen_nums: set = set()
+        recent_entries = []
+        for e in merged:
+            n = e.get('number', 0)
+            if n not in seen_nums:
+                seen_nums.add(n)
+                recent_entries.append(e)
+                if len(recent_entries) == 10:
+                    break
+    else:
+        total = len(sorted_runs)
+        recent_entries = [
+            {'number': r['number'], 'url': r['url'], 'time': r.get('start_time', '')}
+            for r in sorted_runs[-10:][::-1]
+        ]
 
     # First run: preserve state's value if it predates anything in the current window
     state_first = existing_state.get('first_run')
@@ -353,9 +386,6 @@ def runs_comment(
 
     latest_run = sorted_runs[-1] if sorted_runs else None
 
-    # Last 10 runs, most recent first
-    recent = sorted_runs[-10:][::-1]
-
     lines = []
     lines.append("**Run history:**")
     lines.append(f"- Total: {total}")
@@ -372,17 +402,16 @@ def runs_comment(
         time = latest_run.get('start_time', '')
         lines.append(f"- Latest: [#{num}]({url}) at {time}")
 
-    if recent:
+    if recent_entries:
         lines.append("")
         lines.append("**Last 10 runs:**")
-        for run in recent:
-            num = run['number']
-            url = run['url']
-            time = run.get('start_time', '')
+        for entry in recent_entries:
+            num = entry['number']
+            url = entry['url']
+            time = entry['time']
             lines.append(f"- [#{num}]({url}) \u2014 {time}")
 
-    # Build state: max build number seen per job
-    max_seen = dict(existing_state.get('max_seen', {}))
+    # Update max_seen
     if job:
         for run in sorted_runs:
             num = run.get('number', 0)
@@ -394,6 +423,8 @@ def runs_comment(
         new_state['first_run'] = first_display
     if max_seen:
         new_state['max_seen'] = max_seen
+    new_state['recent'] = recent_entries
+    new_state['total'] = total
 
     lines.append("")
     lines.append(f"{STATE_PREFIX}{json.dumps(new_state, sort_keys=True)}{STATE_SUFFIX}")
