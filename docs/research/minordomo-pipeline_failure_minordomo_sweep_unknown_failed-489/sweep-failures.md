@@ -24,3 +24,5 @@ Reading builds one at a time by number avoids the list, so it holds up whether o
 
 - `last_finished` in `failed-runs.py` is really the newest finished build's start time.
 - `docs/agent-workflow-spec.md` says later sweeps can match the sweep's own errors. That is untrue until problem 1 is fixed.
+- The owner asked to shorten the window to 24 hours. Of the last 10 `minordomo-steps` failures listed on #474 (27 Dec to 1 Jan), most came within 24 hours of another, so that problem would still have been filed.
+- A build is placed in the window by its start time. A `minordomo-steps` run that fails more than 24 hours after starting would be missed; its email is still sent.
