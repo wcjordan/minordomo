@@ -210,6 +210,20 @@ assert 'poll_gh_issues' in names, f'poll_gh_issues should still run: {names}'
     # Inject a new issue so we can verify it's NOT ingested
     echo '{"chalk":{"issues":{"5":{"title":"New thing","labels":[],"state":"open"}},"labels":[],"pulls":[]}}' > "$GH_STATE"
 
+    REQUEUE_RAN="$BATS_TEST_TMPDIR/requeue-ran"
+    ADVANCE_RAN="$BATS_TEST_TMPDIR/advance-ran"
+    cat > "$MOCKS/requeue-planning.sh" <<EOF
+#!/usr/bin/env bash
+touch "$REQUEUE_RAN"
+exit 0
+EOF
+    cat > "$MOCKS/advance-finished-epics.sh" <<EOF
+#!/usr/bin/env bash
+touch "$ADVANCE_RAN"
+exit 0
+EOF
+    chmod +x "$MOCKS/requeue-planning.sh" "$MOCKS/advance-finished-epics.sh"
+
     cat > "$MOCKS/check-usage.py" <<'EOF'
 #!/usr/bin/env python3
 import json, sys
@@ -220,8 +234,9 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$(get_field status)" == "success" ]]
     [[ "$(get_step_field usage_check action)" == "exit" ]]
-    # requeue and advance should have run (they always run after usage check passes)
-    # but poll_gh_issues and eval_planning_tasks should not
+    # requeue and advance both ran; poll_gh_issues and eval_planning_tasks did not
+    [ -f "$REQUEUE_RAN" ]
+    [ -f "$ADVANCE_RAN" ]
     parse_log | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -230,6 +245,76 @@ assert 'poll_gh_issues' not in names, f'poll_gh_issues should not run: {names}'
 assert 'eval_planning_tasks' not in names, f'eval_planning_tasks should not run: {names}'
 "
     # No labels should have been set
+    ! grep -qF "POST" "$GH_CALLS"
+}
+
+@test "over usage limit: requeue-planning.sh fails: exits 1, advance still ran, nothing ingested" {
+    echo '{"chalk":{"issues":{"5":{"title":"New thing","labels":[],"state":"open"}},"labels":[],"pulls":[]}}' > "$GH_STATE"
+
+    ADVANCE_RAN="$BATS_TEST_TMPDIR/advance-ran"
+    cat > "$MOCKS/requeue-planning.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "ERROR: requeue failed" >&2
+exit 1
+EOF
+    cat > "$MOCKS/advance-finished-epics.sh" <<EOF
+#!/usr/bin/env bash
+touch "$ADVANCE_RAN"
+exit 0
+EOF
+    chmod +x "$MOCKS/requeue-planning.sh" "$MOCKS/advance-finished-epics.sh"
+
+    cat > "$MOCKS/check-usage.py" <<'EOF'
+#!/usr/bin/env python3
+import json, sys
+print(json.dumps({"step":"usage_check","status":"ok","action":"exit","reason":"usage_over_threshold"}))
+sys.exit(1)
+EOF
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    [ -f "$ADVANCE_RAN" ]
+    parse_log | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+names = [s['step'] for s in d.get('steps', [])]
+assert 'poll_gh_issues' not in names, f'poll_gh_issues should not run: {names}'
+"
+    ! grep -qF "POST" "$GH_CALLS"
+}
+
+@test "over usage limit: advance-finished-epics.sh fails: exits 1, requeue still ran, nothing ingested" {
+    echo '{"chalk":{"issues":{"5":{"title":"New thing","labels":[],"state":"open"}},"labels":[],"pulls":[]}}' > "$GH_STATE"
+
+    REQUEUE_RAN="$BATS_TEST_TMPDIR/requeue-ran"
+    cat > "$MOCKS/requeue-planning.sh" <<EOF
+#!/usr/bin/env bash
+touch "$REQUEUE_RAN"
+exit 0
+EOF
+    cat > "$MOCKS/advance-finished-epics.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "ERROR: advance failed" >&2
+exit 1
+EOF
+    chmod +x "$MOCKS/requeue-planning.sh" "$MOCKS/advance-finished-epics.sh"
+
+    cat > "$MOCKS/check-usage.py" <<'EOF'
+#!/usr/bin/env python3
+import json, sys
+print(json.dumps({"step":"usage_check","status":"ok","action":"exit","reason":"usage_over_threshold"}))
+sys.exit(1)
+EOF
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    [ -f "$REQUEUE_RAN" ]
+    parse_log | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+names = [s['step'] for s in d.get('steps', [])]
+assert 'poll_gh_issues' not in names, f'poll_gh_issues should not run: {names}'
+"
     ! grep -qF "POST" "$GH_CALLS"
 }
 
