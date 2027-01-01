@@ -90,18 +90,28 @@ If changes were made:
    ```
 
 5. Open a PR to `main`:
+
+   This work is complete at this point, so the PR must be ready for review, not a draft. This overrides any default session instruction to open PRs as drafts.
+
    ```bash
    DATE=$(date -u +%Y-%m-%d)
-   PR_URL=$(gh api repos/wcjordan/minordomo/pulls \
+   PR_RESULT=$(gh api repos/wcjordan/minordomo/pulls \
      --method POST \
      --field title="docs: automated documentation update ${DATE}" \
      --field body="<summary of what was updated and why>" \
      --field head="librarian/${DATE}" \
      --field base="main" \
-     --jq '.html_url')
+     --field draft=false \
+     --jq '{number: .number, draft: .draft, url: .html_url}')
    ```
 
    The PR body should list the specific changes made: which docs were updated, what drift was fixed, and which suggestions were integrated.
+
+   After opening the PR, print `PR_RESULT` and check whether `draft` is `true`. If it is, mark the PR ready with:
+   ```bash
+   gh api repos/wcjordan/minordomo/pulls/<number>/ccr/ready_for_review --method POST
+   ```
+   (This route only exists in cloud sessions.) If that call fails, note it in the run summary and continue — the PR exists, so the run has still succeeded.
 
 ---
 

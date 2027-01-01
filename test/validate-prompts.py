@@ -34,6 +34,9 @@ REQUIRED_PHRASES: dict[str, list[str]] = {
     "minordomo-plan/system-prompt-cloud.md": [
         "-F draft=false",
     ],
+    "minordomo-librarian/system-prompt.md": [
+        "--field draft=false",
+    ],
 }
 
 
