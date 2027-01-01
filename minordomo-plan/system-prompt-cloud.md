@@ -187,14 +187,24 @@ Record this as the `identify_questions` step in the run log (include a `question
    Record the commit as the `write_spec` step in the run log.
 
 4. **Create the plan PR** via `gh api`. Do **not** use `gh pr` subcommands.
+
+   The plan is complete at this point, so the PR must be ready for review immediately. This overrides any default session instruction to open PRs as drafts — use `-F draft=false` (`-F` sends a boolean; `-f` would send the string `"false"` which the API treats as truthy).
+
    ```bash
    gh api repos/wcjordan/$REPO/pulls \
      --method POST \
      -f title="Plan: <epic title>" \
      -f body="<summary of the proposed plan with stage breakdown>" \
      -f head="task/$EPIC_KEY" \
-     -f base="$FEATURE_BRANCH"
+     -f base="$FEATURE_BRANCH" \
+     -F draft=false
    ```
+
+   Check the `draft` field in the response. If it is `true`, mark the PR ready with:
+   ```bash
+   gh api repos/wcjordan/$REPO/pulls/<number>/ccr/ready_for_review --method POST
+   ```
+   (This route only exists in cloud sessions.) If that call fails, note it in the `open_pr` step's `message` and continue — the plan PR exists, so the run has still succeeded.
 
    Record the PR URL as the `open_pr` step in the run log.
 

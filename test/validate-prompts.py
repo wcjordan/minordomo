@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate static file paths, Jenkins job names, and required spec-update phrases in all system-prompt.md files."""
+"""Validate static file paths, Jenkins job names, and required phrases in all system-prompt.md files."""
 import re
 import sys
 from pathlib import Path
@@ -24,13 +24,17 @@ VALID_JOB_NAMES = {
     "minordomo-container-builder",
 }
 
-# Required spec-update phrases in the worker system prompt
-WORKER_PROMPT = "minordomo-step/system-prompt.md"
-REQUIRED_SPEC_UPDATE_PHRASES = [
-    "docs/planning/",
-    "Spec Changes",
-    "spec_updated",
-]
+# Required phrases per prompt file (repo-relative path → list of required phrases)
+REQUIRED_PHRASES: dict[str, list[str]] = {
+    "minordomo-step/system-prompt.md": [
+        "docs/planning/",
+        "Spec Changes",
+        "spec_updated",
+    ],
+    "minordomo-plan/system-prompt-cloud.md": [
+        "-F draft=false",
+    ],
+}
 
 
 def check_prompt(path: Path) -> list[str]:
@@ -61,11 +65,12 @@ def check_prompt(path: Path) -> list[str]:
         if name not in VALID_JOB_NAMES:
             errors.append(f"{rel}: unknown Jenkins job name: {name!r}")
 
-    # Spec-update phrase check for worker system prompt
-    if str(rel) == WORKER_PROMPT:
-        for phrase in REQUIRED_SPEC_UPDATE_PHRASES:
+    # Required phrase check for prompts that have them
+    rel_str = str(rel)
+    if rel_str in REQUIRED_PHRASES:
+        for phrase in REQUIRED_PHRASES[rel_str]:
             if phrase not in content:
-                errors.append(f"{rel}: missing required spec-update phrase: {phrase!r}")
+                errors.append(f"{rel}: missing required phrase: {phrase!r}")
 
     return errors
 
