@@ -94,38 +94,60 @@ timestamps {
                                             currentStep = 'run_stage'
 
                                             withEnv(["START_STAGE_NUM=${params.STAGE_NUM ?: ''}", "AGENT_PROMPT_PATH=${agentPromptPath}", "STAGE_OUTPUT=${stageOutput}", "STAGE_REPORT=${stageReport}"]) {
-                                                withGitHubToken {
-                                                    if (isInteractiveWorker) {
-                                                        workerExit = sh(returnStatus: true, script: '''
-                                                            set -euo pipefail
-                                                            source shared/resume-workspace.sh
+                                                try {
+                                                    withGitHubToken {
+                                                        if (isInteractiveWorker) {
+                                                            workerExit = sh(returnStatus: true, script: '''
+                                                                set -euo pipefail
+                                                                source shared/resume-workspace.sh
 
-                                                            CLAUDE_EXIT=0
-                                                            cat "$AGENT_PROMPT_PATH" > /tmp/system-prompt.md
-                                                            bash ../shared/run-claude.sh || CLAUDE_EXIT=$?
+                                                                CLAUDE_EXIT=0
+                                                                cat "$AGENT_PROMPT_PATH" > /tmp/system-prompt.md
+                                                                bash ../shared/run-claude.sh || CLAUDE_EXIT=$?
 
-                                                            TRANSCRIPT_PATH=$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
-                                                            python3 "$SHARED/report-token-usage.py" --transcript "$TRANSCRIPT_PATH" 2>&1 | tee "$STAGE_REPORT" || true
-                                                            if [ "$CLAUDE_EXIT" -ne 0 ]; then
-                                                                "$SHARED/write-worker-exit-error.sh" "$STAGE_REPORT" "$CLAUDE_EXIT"
-                                                            fi
-                                                            exit $CLAUDE_EXIT
+                                                                TRANSCRIPT_PATH=$(cat /tmp/claude-transcript-path.txt 2>/dev/null || echo "")
+                                                                python3 "$SHARED/report-token-usage.py" --transcript "$TRANSCRIPT_PATH" 2>&1 | tee "$STAGE_REPORT" || true
+                                                                exit $CLAUDE_EXIT
+                                                            ''')
+                                                        } else {
+                                                            workerExit = sh(returnStatus: true, script: '''
+                                                                set -euo pipefail
+                                                                source shared/resume-workspace.sh
+
+                                                                CLAUDE_EXIT=0
+                                                                claude -p "$(cat "$AGENT_PROMPT_PATH")" --output-format json \
+                                                                    > "$STAGE_OUTPUT" || CLAUDE_EXIT=$?
+
+                                                                python3 "$SHARED/report-token-usage.py" "$STAGE_OUTPUT" 2>&1 | tee "$STAGE_REPORT" || true
+                                                                exit $CLAUDE_EXIT
+                                                            ''')
+                                                        }
+                                                    }
+                                                } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException abortEx) {
+                                                    withGitHubToken {
+                                                        sh(returnStatus: true, script: '''
+                                                            set +e
+                                                            source shared/resume-workspace.sh 2>/dev/null || true
+                                                            "$SHARED/push-partial-work.sh" "job aborted or timed out" 2>&1 || true
                                                         ''')
-                                                    } else {
-                                                        workerExit = sh(returnStatus: true, script: '''
-                                                            set -euo pipefail
-                                                            source shared/resume-workspace.sh
-
-                                                            CLAUDE_EXIT=0
-                                                            claude -p "$(cat "$AGENT_PROMPT_PATH")" --output-format json \
-                                                                > "$STAGE_OUTPUT" || CLAUDE_EXIT=$?
-
-                                                            python3 "$SHARED/report-token-usage.py" "$STAGE_OUTPUT" 2>&1 | tee "$STAGE_REPORT" || true
-                                                            if [ "$CLAUDE_EXIT" -ne 0 ]; then
-                                                                "$SHARED/write-worker-exit-error.sh" "$STAGE_REPORT" "$CLAUDE_EXIT" "$STAGE_OUTPUT"
-                                                            fi
-                                                            exit $CLAUDE_EXIT
-                                                        ''')
+                                                    }
+                                                    throw abortEx
+                                                }
+                                                if (workerExit != 0) {
+                                                    withGitHubToken {
+                                                        if (isInteractiveWorker) {
+                                                            sh(returnStatus: true, script: """
+                                                                set -euo pipefail
+                                                                source shared/resume-workspace.sh
+                                                                python3 "\$SHARED/handle-worker-exit.py" --manual "\$STAGE_REPORT" "${workerExit}"
+                                                            """)
+                                                        } else {
+                                                            sh(returnStatus: true, script: """
+                                                                set -euo pipefail
+                                                                source shared/resume-workspace.sh
+                                                                python3 "\$SHARED/handle-worker-exit.py" --manual "\$STAGE_REPORT" "${workerExit}" "\$STAGE_OUTPUT"
+                                                            """)
+                                                        }
                                                     }
                                                 }
 
