@@ -104,21 +104,38 @@ timestamps {
                                                         "STAGE_OUTPUT=/tmp/claude-output-stage${stageNum}.json",
                                                         "STAGE_REPORT=/tmp/prompt-output-stage${stageNum}.txt",
                                                     ]) {
-                                                        withGitHubToken {
-                                                            overallExit = sh(returnStatus: true, script: '''
-                                                                set -euo pipefail
-                                                                source shared/resume-workspace.sh
+                                                        try {
+                                                            withGitHubToken {
+                                                                overallExit = sh(returnStatus: true, script: '''
+                                                                    set -euo pipefail
+                                                                    source shared/resume-workspace.sh
 
-                                                                git rev-parse HEAD > /tmp/stage-base-sha.txt
-                                                                CLAUDE_EXIT=0
-                                                                claude -p "$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
-                                                                    > "$STAGE_OUTPUT" || CLAUDE_EXIT=$?
-                                                                python3 "$SHARED/report-token-usage.py" "$STAGE_OUTPUT" > "$STAGE_REPORT" || true
-                                                                if [ "$CLAUDE_EXIT" -ne 0 ]; then
-                                                                    "$SHARED/write-worker-exit-error.sh" "$STAGE_REPORT" "$CLAUDE_EXIT" "$STAGE_OUTPUT"
-                                                                fi
-                                                                exit $CLAUDE_EXIT
-                                                            ''')
+                                                                    git rev-parse HEAD > /tmp/stage-base-sha.txt
+                                                                    CLAUDE_EXIT=0
+                                                                    claude -p "$(cat ../minordomo-step/system-prompt.md)" --output-format json \\
+                                                                        > "$STAGE_OUTPUT" || CLAUDE_EXIT=$?
+                                                                    python3 "$SHARED/report-token-usage.py" "$STAGE_OUTPUT" > "$STAGE_REPORT" || true
+                                                                    exit $CLAUDE_EXIT
+                                                                ''')
+                                                            }
+                                                        } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException abortEx) {
+                                                            withGitHubToken {
+                                                                sh(returnStatus: true, script: '''
+                                                                    set +e
+                                                                    source shared/resume-workspace.sh 2>/dev/null || true
+                                                                    "$SHARED/push-partial-work.sh" "job aborted or timed out" 2>&1 || true
+                                                                ''')
+                                                            }
+                                                            throw abortEx
+                                                        }
+                                                        if (overallExit != 0) {
+                                                            withGitHubToken {
+                                                                sh(returnStatus: true, script: """
+                                                                    set -euo pipefail
+                                                                    source shared/resume-workspace.sh
+                                                                    python3 "\$SHARED/handle-worker-exit.py" "\$STAGE_REPORT" "${overallExit}" "\$STAGE_OUTPUT"
+                                                                """)
+                                                            }
                                                         }
                                                         if (overallExit == 0) {
                                                             // The worker may have outlived its token, so publish with a new one.

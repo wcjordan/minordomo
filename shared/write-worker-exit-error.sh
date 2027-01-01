@@ -46,7 +46,7 @@ else:
 message = safe_message(raw)
 
 err = {'step': 'run_worker', 'kind': 'claude_exit_nonzero', 'message': message,
-       'next': 'retried on the next run'}
+       'next': os.environ.get('WORKER_EXIT_NEXT', 'the sweep releases the claim after 12 hours')}
 log = {'epic_key': epic_key, 'stage_num': stage_num, 'status': 'failure',
        'steps': [{'step': 'run_worker', 'status': 'error', 'message': message}],
        'errors': [err]}

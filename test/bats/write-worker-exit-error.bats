@@ -68,11 +68,18 @@ for line in sys.stdin:
     [[ "$msg" == *"2"* ]]
 }
 
-@test "write-worker-exit-error: two-argument call next is retried on the next run" {
+@test "write-worker-exit-error: two-argument call next defaults to sweep releases claim" {
     run "$REPO_ROOT/shared/write-worker-exit-error.sh" "$REPORT" "1"
     [ "$status" -eq 0 ]
     nxt=$(get_error_field "next")
-    [ "$nxt" = "retried on the next run" ]
+    [ "$nxt" = "the sweep releases the claim after 12 hours" ]
+}
+
+@test "write-worker-exit-error: WORKER_EXIT_NEXT overrides the next text" {
+    WORKER_EXIT_NEXT="retried on the next Majordomo run" \
+        "$REPO_ROOT/shared/write-worker-exit-error.sh" "$REPORT" "1"
+    nxt=$(get_error_field "next")
+    [ "$nxt" = "retried on the next Majordomo run" ]
 }
 
 # ---------------------------------------------------------------------------
