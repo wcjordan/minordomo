@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
         git \
         gnupg \
+        jq \
         make \
         shellcheck \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
