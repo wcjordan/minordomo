@@ -9,6 +9,7 @@ base_branch: main
 # Repos tracked by Majordomo
 projects:
   - repo: minordomo
+    worker: claude  # cloud session; see docs/setup/claude-cloud-worker-setup.md
   - repo: chalk
   - repo: gcp-setup
   # - repo: forester  # no cloud planner routine set up; see docs/setup/claude-cloud-planner-setup.md
