@@ -48,7 +48,12 @@ GitHub Issues are the pipeline's state store: `state:` labels hold each epic's s
 
 ### Stale Task Sweep
 
-A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/sweep-stale-tasks.sh` on a cron schedule (every 4 hours). It releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. If that was the last stage, `shared/advance-finished-epics.sh`, which runs before each Majordomo run, then moves the epic to `state:awaiting-final-review`. If the feature branch's commits cannot be read, the claim is kept and an error is logged. Comment failures are logged but do not block the release. The job exits 0 even when some issues encounter errors (partial success is better than aborting the sweep).
+A dedicated Jenkins pipeline (`minordomo-sweep/Jenkinsfile`) runs `shared/run-sweep.sh` on a cron schedule (every 4 hours, on `main` only). `run-sweep.sh` runs two steps in sequence, even if the first fails, and exits non-zero if either step fails:
+
+1. **`shared/sweep-stale-tasks.sh`** — releases `stage-in-progress` claims that are more than 12 hours old, posting a comment on the issue, so that Majordomo relaunches the stage. If the stage's commit already reached the feature branch, it ticks the stage instead of commenting. Comment failures are logged but do not block the release. This script always exits 0 (partial success is better than aborting).
+2. **`shared/file-failure-issues.py`** — reads recent failed Jenkins runs, classifies them into problems, and files or updates GitHub issues with the labels `backlog` and `pipeline-failure` for problems that recur. Also checks whether Majordomo has stopped running. On non-base branches, runs with `--dry-run` and writes nothing to GitHub.
+
+The build description is set from the run log written by `file-failure-issues.py`, so later sweeps can match the sweep's own errors. The job sends a failure email on both `FAILURE` and `ABORTED` outcomes.
 
 ### Documentation Librarian
 

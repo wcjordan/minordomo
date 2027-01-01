@@ -116,6 +116,12 @@ schedule:                # when Majordomo may run (shared/check-schedule.py)
 
 usage:                   # skip runs at or above this weekly Claude usage (shared/check-usage.py)
   weekly_threshold_pct: 85
+
+failure_issues:          # sweep job: when to file issues for recurring failures
+  window_days: 7         # how far back to look for failed runs
+  min_runs: 2            # minimum runs before filing an issue (1 if retried: false)
+  max_new_per_sweep: 3   # max new issues created per sweep run
+  max_open: 10           # hold back if this many pipeline-failure issues are already open
 ```
 
 To add a new repo: add an entry to `projects`, then create its routine and credentials as described in [`docs/setup/claude-cloud-planner-setup.md`](docs/setup/claude-cloud-planner-setup.md).

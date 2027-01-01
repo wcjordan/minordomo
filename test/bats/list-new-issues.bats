@@ -32,9 +32,10 @@ teardown() {
 gh_issues() {
     local author="${1:-wcjordan}"
     local labels_json="${2:-[]}"
+    local is_bot="${3:-false}"
     cat > "$MOCKS/gh" << MOCK
 #!/usr/bin/env bash
-echo '[{"number":10,"title":"My Issue","url":"https://github.com/wcjordan/chalk/issues/10","author":{"login":"${author}"},"labels":${labels_json}}]'
+echo '[{"number":10,"title":"My Issue","url":"https://github.com/wcjordan/chalk/issues/10","author":{"login":"${author}","is_bot":${is_bot}},"labels":${labels_json}}]'
 MOCK
     chmod +x "$MOCKS/gh"
 }
@@ -77,6 +78,36 @@ MOCK
     [[ "$output" == *'"skipped_author": 1'* ]] || [[ "$output" == *'"skipped_author":1'* ]]
     [[ "$output" != *'"number": 10'* ]]
     [[ "$output" != *'"number":10'* ]]
+}
+
+@test "unlabelled issue by jenkins-flipperkid bot is listed" {
+    gh_issues "app/jenkins-flipperkid" "[]" "true"
+    run "$REPO_ROOT/shared/list-new-issues.sh" chalk
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"number": 10'* ]] || [[ "$output" == *'"number":10'* ]]
+}
+
+@test "bot issue with backlog label is skipped" {
+    gh_issues "app/jenkins-flipperkid" '[{"name":"backlog"}]' "true"
+    run "$REPO_ROOT/shared/list-new-issues.sh" chalk
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"skipped_label": [10]'* ]] || [[ "$output" == *'"skipped_label":[10]'* ]]
+}
+
+@test "non-bot user whose login resembles the app is skipped" {
+    gh_issues "app/jenkins-flipperkid" "[]" "false"
+    run "$REPO_ROOT/shared/list-new-issues.sh" chalk
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"skipped_author": 1'* ]] || [[ "$output" == *'"skipped_author":1'* ]]
+    [[ "$output" != *'"number": 10'* ]]
+    [[ "$output" != *'"number":10'* ]]
+}
+
+@test "another bot (not in allowed list) is skipped" {
+    gh_issues "app/other-bot" "[]" "true"
+    run "$REPO_ROOT/shared/list-new-issues.sh" chalk
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"skipped_author": 1'* ]] || [[ "$output" == *'"skipped_author":1'* ]]
 }
 
 @test "ensure-gh-labels.sh runs: pipeline label POST calls are made" {

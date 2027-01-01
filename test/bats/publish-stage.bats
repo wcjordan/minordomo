@@ -251,3 +251,82 @@ assert log['status'] == 'success'
     [ "$status" -eq 0 ]
     [[ "$output" == partial/mdm-1-1-* ]]
 }
+
+# --- Structured error format ---
+
+@test "no_commit path emits structured error with step=publish_stage kind=no_commit" {
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.load(sys.stdin)
+assert log['status'] == 'failure'
+assert len(log['errors']) == 1
+err = log['errors'][0]
+assert err['step'] == 'publish_stage', repr(err)
+assert err['kind'] == 'no_commit', repr(err)
+assert 'next' in err, repr(err)
+assert 'message' in err, repr(err)
+"
+}
+
+@test "stage_out_of_range emits retried=false in the error object" {
+    commit a.txt a "Add a"
+    export STAGE_NUM=9
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.load(sys.stdin)
+err = log['errors'][0]
+assert err['kind'] == 'stage_out_of_range', repr(err)
+assert err.get('retried') is False, repr(err)
+"
+}
+
+@test "worker failure with failed tests step gives worker_tests/worker_failed" {
+    commit a.txt a "Half done"
+    printf '%s\n' \
+        '{"status":"failure","steps":[{"step":"tests","status":"error","message":"make test exited 2: secret_token=abc123"}],"errors":["tests failed"]}' \
+        > "$REPORT"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.load(sys.stdin)
+err = log['errors'][0]
+assert err['step'] == 'worker_tests', repr(err)
+assert err['kind'] == 'worker_failed', repr(err)
+# worker's own message text must not appear in the error
+assert 'secret_token' not in err['message'], repr(err)
+assert 'abc123' not in err['message'], repr(err)
+"
+}
+
+@test "worker failure with needs_input emits needs_input kind" {
+    commit a.txt a "Half done"
+    printf '%s\n' \
+        '{"status":"failure","kind":"needs_input","steps":[{"step":"implement","status":"error","message":"blocked"}],"errors":[]}' \
+        > "$REPORT"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 1 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.load(sys.stdin)
+err = log['errors'][0]
+assert err['kind'] == 'needs_input', repr(err)
+"
+}
+
+@test "success emits errors=[] and pr_url in step" {
+    commit a.txt a "Add a"
+    run --separate-stderr "$PUBLISH" "$BASE" "$REPORT"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.load(sys.stdin)
+assert log['errors'] == []
+step = log['steps'][0]
+assert 'pr_url' in step, repr(step)
+"
+}

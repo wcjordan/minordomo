@@ -47,13 +47,24 @@ def rest_issue(number, issue):
               "labels": [{"name": name} for name in issue["labels"]]}
     if issue.get("is_pr"):
         result["pull_request"] = {}
+    if issue.get("closed_at"):
+        result["closed_at"] = issue["closed_at"]
+    if issue.get("state_reason"):
+        result["state_reason"] = issue["state_reason"]
+    if issue.get("html_url"):
+        result["html_url"] = issue["html_url"]
     return result
 
 
 def cli_issue(number, issue):
     """Shape returned by `gh issue list --json`."""
+    user = issue.get("user", "wcjordan")
+    if user.endswith("[bot]"):
+        author = {"login": f"app/{user[:-len('[bot]')]}", "is_bot": True}
+    else:
+        author = {"login": user, "is_bot": False}
     return {"number": int(number), "title": issue["title"],
-            "author": {"login": issue.get("user", "wcjordan"), "is_bot": False},
+            "author": author,
             "labels": [{"name": name} for name in issue["labels"]],
             "url": f"https://github.com/wcjordan/<repo>/issues/{number}",
             "state": issue.get("state", "OPEN").upper()}
@@ -252,9 +263,17 @@ def respond():
                                                   "editor": {"login": editor} if editor else None}}}}
     url = urlsplit(path)
     query = {k: v[0] for k, v in parse_qs(url.query).items()}
-    _, name, rest = re.fullmatch(r"/?repos/(wcjordan)/([^/]+)/(.*)", url.path).groups()
+    m = re.fullmatch(r"/?repos/(wcjordan)/([^/]+)(?:/(.*))?", url.path)
+    if not m:
+        sys.exit(f"fake gh: unrecognized path: {path}")
+    _, name, rest = m.group(1), m.group(2), (m.group(3) or "")
     repo = state.setdefault(name, {})
     issues = repo.setdefault("issues", {})
+
+    # Repo metadata (visibility)
+    if rest == "" and method == "GET":
+        return {"name": name, "private": repo.get("private", False),
+                "full_name": f"wcjordan/{name}"}
 
     if rest == "labels":
         labels = repo.setdefault("labels", [])
@@ -264,9 +283,44 @@ def respond():
             fail(422, "Validation Failed", errors=[{"resource": "Label", "code": "already_exists"}])
         labels.append(fields["name"])
         return {"name": fields["name"]}
-    if rest == "issues":
-        return [rest_issue(n, i) for n, i in issues.items()
-                if query["labels"] in i["labels"] and query["state"] in ("all", i.get("state", "open"))]
+    if rest == "issues" and method == "GET":
+        filter_labels = set(query.get("labels", "").split(",")) if query.get("labels") else set()
+        filter_state = query.get("state", "open")
+        result = []
+        for n, i in issues.items():
+            istate = i.get("state", "open")
+            if filter_state not in ("all", istate):
+                continue
+            ilabels = set(i.get("labels", []))
+            if filter_labels and not filter_labels.issubset(ilabels):
+                continue
+            r = rest_issue(n, i)
+            r["url"] = f"https://github.com/wcjordan/{name}/issues/{n}"
+            if not r.get("html_url"):
+                r["html_url"] = r["url"]
+            result.append(r)
+        return result
+    if rest == "issues" and method == "POST":
+        new_num = str(max((int(k) for k in issues), default=0) + 1)
+        label_val = fields.get("labels", fields.get("labels[]", []))
+        if isinstance(label_val, str):
+            label_val = [label_val]
+        drop = os.environ.get("GH_DROP_LABEL", "")
+        label_val = [l for l in label_val if l != drop]
+        new_issue = {
+            "title": fields.get("title", ""),
+            "body": fields.get("body", ""),
+            "user": "jenkins-flipperkid[bot]",
+            "state": "open",
+            "labels": label_val,
+            "comments": [],
+        }
+        if fields.get("assignees"):
+            new_issue["assignees"] = fields["assignees"]
+        issues[new_num] = new_issue
+        r = rest_issue(new_num, new_issue)
+        r["html_url"] = f"https://github.com/wcjordan/{name}/issues/{new_num}"
+        return r
     if rest == "pulls":
         return [{"state": p["state"], "merged_at": now() if p.get("merged") else None, "head": {"ref": p["head"]}}
                 for p in repo.get("pulls", []) if p["base"] == query["base"]]
@@ -304,6 +358,16 @@ def respond():
         encoded = base64.b64encode(content.encode()).decode()
         return {"content": encoded, "encoding": "base64", "path": content_path}
 
+    # PATCH /repos/{owner}/{repo}/issues/comments/{id} — must come before issues/{number}
+    if match := re.fullmatch(r"issues/comments/(\d+)", rest):
+        comment_id = int(match.group(1))
+        for iss in issues.values():
+            for c in iss.get("comments", []):
+                if isinstance(c, dict) and c.get("id") == comment_id:
+                    c["body"] = fields["body"]
+                    return c
+        fail(404, "comment not found")
+
     number, _, sub = re.fullmatch(r"issues/(\d+)(/(.*))?", rest).groups()
     sub = rest.partition(f"issues/{number}")[2].lstrip("/")
     issue = issues.get(number) or fail(404, "Not Found")
@@ -314,6 +378,10 @@ def respond():
         issue.update(fields)
         if "body" in fields:
             issue.update(editor="jenkins-flipperkid", edited_at=now())
+        if fields.get("state") == "closed":
+            issue["closed_at"] = now()
+            if "state_reason" in fields:
+                issue["state_reason"] = fields["state_reason"]
         return rest_issue(number, issue)
     if sub == "timeline":
         return timeline
@@ -333,9 +401,25 @@ def respond():
             fail(404, "Label does not exist")
         issue["labels"].remove(label)
         return []
+    if sub == "comments" and method == "GET":
+        raw = issue.get("comments", [])
+        result = []
+        for idx, c in enumerate(raw):
+            if isinstance(c, dict):
+                result.append(c)
+            else:
+                result.append({"id": idx + 1, "body": c})
+        return result
     if sub == "comments" and method == "POST":
-        issue.setdefault("comments", []).append(fields["body"])
-        return {}
+        comments = issue.setdefault("comments", [])
+        new_id = max((c["id"] if isinstance(c, dict) else i + 1
+                      for i, c in enumerate(comments)), default=0) + 1
+        commenter = os.environ.get("GH_COMMENTER", "jenkins-flipperkid[bot]")
+        comment = {"id": new_id, "body": fields["body"],
+                   "user": {"login": commenter}, "created_at": now()}
+        comments.append(comment)
+        return comment
+
     sys.exit(f"fake gh: unhandled: {method} {path}")
 
 

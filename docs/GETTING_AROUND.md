@@ -21,7 +21,7 @@ minordomo/
 ├── minordomo-librarian/
 │   └── system-prompt.md    — Librarian agent instructions (runs as a weekly Claude Code scheduled task)
 ├── minordomo-sweep/
-│   └── Jenkinsfile         — Stale task sweep job (cron: every 4 hours, 15 min timeout)
+│   └── Jenkinsfile         — Sweep job: releases stale claims and files failure issues (cron: every 4 hours on main, 15 min timeout)
 ├── minordomo-container-builder/
 │   ├── Dockerfile          — Container image for all agent jobs
 │   ├── Jenkinsfile         — Builds and pushes the image to GAR (weekly cron)
@@ -69,7 +69,14 @@ minordomo/
 │   ├── resolve-epic-key.sh — Prints an issue's epic key; reuses an existing key if there is one
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
 │   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; called by majordomo.py
-│   ├── sweep-stale-tasks.sh — Releases stale stage claims; run by minordomo-sweep
+│   ├── sweep-stale-tasks.sh — Releases stale stage claims; called by run-sweep.sh
+│   ├── run-sweep.sh        — Sweep entry point: runs sweep-stale-tasks.sh then file-failure-issues.py; dry-run on non-base branches
+│   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
+│   ├── failed-runs.py      — Reads failed Jenkins builds and classifies them into problems
+│   ├── failure_report.py   — Pure-function module: redaction, issue title/body/runs-comment generation for pipeline-failure issues
+│   ├── file-failure-issues.py — Files and updates GitHub issues for recurring pipeline failures; run by the sweep job
+│   ├── update-heartbeat.sh — Writes the current UTC time to the pipeline-heartbeat issue; called by run-sweep.sh on the base branch
+│   ├── check-heartbeat.sh  — Checks the pipeline-heartbeat issue; alerts the owner if over 10 hours old; run by GH Actions
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
@@ -86,6 +93,7 @@ minordomo/
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
 │   ├── apply-needs-input.sh — Pauses an epic with a question for a human
 │   ├── worker-error-exit.sh — Worker error exit: label, comment, release the claim
+│   ├── write-worker-exit-error.sh — Appends a structured run-log error when claude exits non-zero
 │   ├── check-run-errors.py — Fails the build if an agent's run log reports errors
 │   ├── report-token-usage.py — Summarizes token usage and cost in the build log
 │   ├── notify-failure.py   — Sends SES failure email; always exits 0 (notification failure must not break builds)
@@ -116,6 +124,7 @@ minordomo/
 │       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
 │       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
 ├── .github/workflows/ci.yml — Runs `make test` on pull requests
+├── .github/workflows/pipeline-heartbeat.yml — Checks the pipeline heartbeat every 6 hours; alerts if stale
 ├── AGENTS.md                — Symlink to CLAUDE.md
 ├── CLAUDE.md                — Agent trust model and implementation patterns
 ├── README.md                — Setup and configuration
@@ -141,7 +150,8 @@ The pipeline is fully operational. Key capabilities:
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when Majordomo marks an epic's PR ready for review, or when an agent in a Jenkins job needs input; `discord-webhook-url` Jenkins credential required |
 | Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |
-| Stale task sweep | Every 4 hours, releases stage claims more than 12 hours old, left behind by Jenkins crashes |
+| Stale task sweep | Every 4 hours (main only): releases stale stage claims, files GitHub issues for recurring pipeline failures, and updates the pipeline heartbeat |
+| Pipeline heartbeat | Sweep writes a timestamp to a GH issue each run; a GH Actions workflow (`pipeline-heartbeat.yml`) alerts the owner if the timestamp is over 10 hours old |
 | Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 
 See [`docs/agent-workflow-spec.md`](agent-workflow-spec.md) for the full capability descriptions and Majordomo run sequence. See [`docs/FUTURE_WORK.md`](FUTURE_WORK.md) for planned capabilities not yet implemented.

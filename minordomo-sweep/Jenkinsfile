@@ -1,4 +1,4 @@
-// Sweep job: releases stale stage-in-progress GH labels.
+// Sweep job: releases stale stage-in-progress GH labels and files issues for recurring failures.
 // NOTE: A Jenkins pipeline job must be manually created in the Jenkins UI,
 // pointing to minordomo-sweep/Jenkinsfile in this repo. It is not auto-created.
 
@@ -12,10 +12,10 @@ pipeline {
         disableConcurrentBuilds()
     }
     triggers {
-        cron('H H/4 * * *')
+        cron(env.BRANCH_NAME == 'main' ? 'H H/4 * * *' : '')
     }
     stages {
-        stage('Sweep Stale Tasks') {
+        stage('Sweep') {
             agent {
                 kubernetes {
                     yaml """
@@ -39,8 +39,9 @@ pipeline {
                 }
             }
             environment {
-                GH_APP    = credentials('github-app')
-                JIRA_ACCT = credentials('jira-api-key')
+                GH_APP          = credentials('github-app')
+                JIRA_ACCT       = credentials('jira-api-key')
+                JENKINS_API_KEY = credentials('jenkins-api-key')
             }
             options {
                 timeout(time: 15, unit: 'MINUTES')
@@ -52,13 +53,26 @@ pipeline {
 
                         source shared/setup-env.sh
 
-                        shared/sweep-stale-tasks.sh
+                        shared/run-sweep.sh
                     '''
+                }
+            }
+            post {
+                always {
+                    container('majordomo') {
+                        script {
+                            def runLog = sh(script: 'cat /tmp/sweep-run.log 2>/dev/null || true', returnStdout: true).trim()
+                            if (runLog) {
+                                currentBuild.description = runLog
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     post {
         failure { notifyFailure() }
+        aborted { notifyFailure() }
     }
 }

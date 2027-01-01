@@ -30,7 +30,11 @@ result = {'repo': repo, 'total': len(issues), 'skipped_label': [],
           'skipped_ingested': 0, 'skipped_author': 0, 'issues': []}
 for issue in issues:
     labels = {l.get('name') for l in issue.get('labels', [])}
-    if (issue.get('author') or {}).get('login') not in allowed:
+    author_obj = issue.get('author') or {}
+    login = author_obj.get('login') or ''
+    if author_obj.get('is_bot'):
+        login = login.removeprefix('app/').removesuffix('[bot]')
+    if login not in allowed:
         result['skipped_author'] += 1
     elif labels & {'backlog', 'skip'}:
         result['skipped_label'].append(issue['number'])
