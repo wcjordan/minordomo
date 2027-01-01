@@ -144,6 +144,7 @@ EOF
 
     run "$REPO_ROOT/shared/jenkins-get.sh" "job/test/api/json"
     [ "$status" -ne 0 ]
+    [[ "$output" == *"curl failed (exit 7)"* ]]
 }
 
 # ---------------------------------------------------------------------------
