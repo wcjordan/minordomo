@@ -17,22 +17,10 @@ fail()    { echo "  FAIL  $*"; FAIL=$((FAIL + 1)); }
 # ---------------------------------------------------------------------------
 section "Dependencies"
 
-if ! command -v shellcheck &>/dev/null; then
-    echo "  Installing shellcheck..."
-    brew install shellcheck
-fi
+bash test/install-deps.sh
+
 ok "shellcheck $(shellcheck --version | awk 'NR==2{print $2}')"
-
-if ! command -v bats &>/dev/null; then
-    echo "  Installing bats-core..."
-    brew install bats-core
-fi
 ok "bats $(bats --version)"
-
-if ! command -v jq &>/dev/null; then
-    echo "  Installing jq..."
-    brew install jq
-fi
 ok "$(jq --version)"
 
 if ! python3 -c "import yaml" &>/dev/null; then

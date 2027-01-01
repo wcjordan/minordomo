@@ -104,6 +104,7 @@ minordomo/
 │   ├── bats/               — Bats unit tests for shared shell scripts
 │   ├── fixtures/           — Test fixture data
 │   ├── run-all.sh          — Test runner (invoked by `make test`)
+│   ├── install-deps.sh     — Installs shellcheck/bats via brew or apt-get when missing
 │   ├── dry-run.sh          — Smoke test of the setup scripts, without external accounts
 │   ├── shellcheck.sh       — Shellcheck linter
 │   └── validate-prompts.py — System prompt validation script
@@ -121,6 +122,7 @@ minordomo/
 │   └── setup/
 │       ├── aws-ses-setup.md — AWS SES setup guide (IAM policy, email verification, Jenkins credentials)
 │       ├── claude-cloud-planner-setup.md — Cloud planning agent setup guide (routines, Jenkins credentials)
+│       ├── cloud-session-tests.md — Running `make test` in a Claude Code cloud session
 │       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
 │       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
 ├── .github/workflows/ci.yml — Runs `make test` on pull requests
