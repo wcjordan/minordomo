@@ -323,17 +323,24 @@ def main():
         problems = runs_data.get('problems', [])
         last_finished = runs_data.get('last_finished', {})
         jenkins_errors = runs_data.get('errors', [])
+        jenkins_warnings = runs_data.get('warnings', [])
 
         if jenkins_errors:
             jenkins_had_errors = True
             msg = f"{len(jenkins_errors)} Jenkins job(s) unreachable"
-            steps.append({'step': 'read_jenkins', 'status': 'error', 'message': msg})
+            step_entry = {'step': 'read_jenkins', 'status': 'error', 'message': msg}
+            if jenkins_warnings:
+                step_entry['warnings'] = jenkins_warnings
+            steps.append(step_entry)
             errors.extend(
                 e.get('message', str(e)) if isinstance(e, dict) else str(e)
                 for e in jenkins_errors
             )
         else:
-            steps.append({'step': 'read_jenkins', 'status': 'ok', 'problems': len(problems)})
+            step_entry = {'step': 'read_jenkins', 'status': 'ok', 'problems': len(problems)}
+            if jenkins_warnings:
+                step_entry['warnings'] = jenkins_warnings
+            steps.append(step_entry)
     except Exception as e:
         steps.append({'step': 'read_jenkins', 'status': 'error', 'message': str(e)})
         errors.append(str(e))

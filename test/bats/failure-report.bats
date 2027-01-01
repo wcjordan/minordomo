@@ -420,6 +420,60 @@ print(json.dumps({
 }
 
 # ---------------------------------------------------------------------------
+# issue_body: no-run-log notice for kind=failed without message
+# ---------------------------------------------------------------------------
+
+@test "failure-report issue-body: kind=failed with no message shows no-run-log notice" {
+    local prob
+    prob=$(python3 -c "
+import json
+print(json.dumps({
+    'key': 'minordomo-steps/unknown/failed',
+    'job': 'minordomo-steps', 'step': 'unknown', 'kind': 'failed',
+    'runs': [{'number': 1, 'url': 'https://j/1/', 'start_time': '2026-01-05T10:00:00Z'}],
+}))
+")
+    run python3 "$SCRIPT" issue-body "$prob" '{}'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no run log"* ]]
+    [[ "$output" == *"console output"* ]]
+    [[ "$output" != *"**Error**"* ]]
+}
+
+@test "failure-report issue-body: kind=failed with a message does not show no-run-log notice" {
+    local prob
+    prob=$(python3 -c "
+import json
+print(json.dumps({
+    'key': 'minordomo-steps/unknown/failed',
+    'job': 'minordomo-steps', 'step': 'unknown', 'kind': 'failed',
+    'runs': [{'number': 1, 'url': 'https://j/1/', 'start_time': '2026-01-05T10:00:00Z',
+              'message': 'something went wrong'}],
+}))
+")
+    run python3 "$SCRIPT" issue-body "$prob" '{}'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"**Error**"* ]]
+    [[ "$output" != *"no run log"* ]]
+}
+
+@test "failure-report issue-body: kind=push_failed with no message does not show no-run-log notice" {
+    local prob
+    prob=$(python3 -c "
+import json
+print(json.dumps({
+    'key': 'minordomo-steps/publish_stage/push_failed',
+    'job': 'minordomo-steps', 'step': 'publish_stage', 'kind': 'push_failed',
+    'runs': [{'number': 1, 'url': 'https://j/1/', 'start_time': '2026-01-05T10:00:00Z'}],
+}))
+")
+    run python3 "$SCRIPT" issue-body "$prob" '{}'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"no run log"* ]]
+    [[ "$output" != *"**Error**"* ]]
+}
+
+# ---------------------------------------------------------------------------
 # issue_body: structure
 # ---------------------------------------------------------------------------
 

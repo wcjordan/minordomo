@@ -93,7 +93,9 @@ minordomo/
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
 │   ├── apply-needs-input.sh — Pauses an epic with a question for a human
 │   ├── worker-error-exit.sh — Worker error exit: label, comment, release the claim
+│   ├── write-job-error.sh  — Appends a structured run-log error for setup and job-level failures
 │   ├── write-worker-exit-error.sh — Appends a structured run-log error when claude exits non-zero
+│   ├── collect-stage-reports.sh — Joins job-error and per-stage reports; fires Discord notifications
 │   ├── check-run-errors.py — Fails the build if an agent's run log reports errors
 │   ├── report-token-usage.py — Summarizes token usage and cost in the build log
 │   ├── notify-failure.py   — Sends SES failure email; always exits 0 (notification failure must not break builds)
