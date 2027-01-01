@@ -30,6 +30,10 @@ TARGET_REPO = "minordomo"
 MAJORDOMO_STALE_HOURS = 3
 PIPELINE_FAILURE_BOT = "jenkins-flipperkid[bot]"
 
+
+def _make_error(step, kind, message, next_action):
+    return {"step": step, "kind": kind, "message": message, "next": next_action}
+
 _config_override = os.environ.get('FILE_FAILURE_ISSUES_CONFIG_PATH', '')
 CONFIG_PATH = Path(_config_override) if _config_override else SHARED / 'config.yaml'
 
@@ -299,7 +303,8 @@ def main():
     except Exception as e:
         _emit_log(run_id, timestamp, [
             {'step': 'read_jenkins', 'status': 'error', 'message': f'config load failed: {e}'}
-        ], [f'config load failed: {e}'], args.log_file)
+        ], [_make_error('read_jenkins', 'config_load_failed', f'config load failed: {e}',
+                        'Fix config.yaml')], args.log_file)
         sys.exit(1)
 
     fr = _load_failure_report()
@@ -332,10 +337,15 @@ def main():
             if jenkins_warnings:
                 step_entry['warnings'] = jenkins_warnings
             steps.append(step_entry)
-            errors.extend(
-                e.get('message', str(e)) if isinstance(e, dict) else str(e)
-                for e in jenkins_errors
-            )
+            for e in jenkins_errors:
+                if isinstance(e, dict) and e.get('step') and e.get('kind'):
+                    err = dict(e)
+                    if 'next' not in err:
+                        err['next'] = 'Check Jenkins connectivity'
+                    errors.append(err)
+                else:
+                    errors.append(_make_error('read_jenkins', 'jenkins_unreachable',
+                                              str(e), 'Check Jenkins connectivity'))
         else:
             step_entry = {'step': 'read_jenkins', 'status': 'ok', 'problems': len(problems)}
             if jenkins_warnings:
@@ -343,7 +353,8 @@ def main():
             steps.append(step_entry)
     except Exception as e:
         steps.append({'step': 'read_jenkins', 'status': 'error', 'message': str(e)})
-        errors.append(str(e))
+        errors.append(_make_error('read_jenkins', 'failed_runs_failed', str(e),
+                                  'Check failed-runs.py logs'))
         _emit_log(run_id, timestamp, steps, errors, args.log_file)
         sys.exit(1)
 
@@ -364,13 +375,15 @@ def main():
                 )
                 steps.append({'step': 'check_majordomo', 'status': 'error',
                                'message': msg})
-                errors.append(msg)
+                errors.append(_make_error('check_majordomo', 'majordomo_stale', msg,
+                                          'Check Majordomo job'))
             else:
                 steps.append({'step': 'check_majordomo', 'status': 'ok'})
         else:
             msg = "no Majordomo runs found in the window"
             steps.append({'step': 'check_majordomo', 'status': 'error', 'message': msg})
-            errors.append(msg)
+            errors.append(_make_error('check_majordomo', 'majordomo_stale', msg,
+                                      'Check Majordomo job'))
 
     # --- Step: file_issues ---
     # List all pipeline-failure issues first; bail if this fails
@@ -382,7 +395,8 @@ def main():
     except Exception as e:
         msg = f"could not list pipeline-failure issues: {e}"
         steps.append({'step': 'file_issues', 'status': 'error', 'message': msg})
-        errors.append(msg)
+        errors.append(_make_error('file_issues', 'list_issues_failed', msg,
+                                  'Check GitHub API access'))
         _emit_log(run_id, timestamp, steps, errors, args.log_file)
         sys.exit(1)
 
@@ -501,8 +515,11 @@ def main():
     if held_back:
         step_entry['held_back'] = held_back
     if file_errors:
-        step_entry['errors'] = file_errors
-        errors.extend(file_errors)
+        step_entry['errors'] = file_errors  # strings, for issue-level context
+        errors.extend(
+            _make_error('file_issues', 'issue_write_failed', e, 'Check GitHub API access')
+            for e in file_errors
+        )
     steps.append(step_entry)
 
     _emit_log(run_id, timestamp, steps, errors, args.log_file)

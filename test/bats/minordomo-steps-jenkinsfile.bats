@@ -156,42 +156,31 @@ EOF
     export FAILED_RUNS_CONFIG_PATH="$TMP_DIR/config.yaml"
 
     NOW="2026-01-10T12:00:00Z"
-    TS="1767621600000"  # within window
+    TS="1767621600000"  # 2026-01-05T14:00:00Z — within 7-day window
 
     # Build a description that write-job-error.sh would produce for a failed setup
     SETUP_DESC='{"status":"failure","errors":[{"step":"setup_workspace","kind":"setup_failed","message":"bootstrap failed","next":"check the build log","retried":false}]}'
 
-    # Fake jenkins-get.sh
+    # Fake jenkins-get.sh: returns files by path key (tree parameter ignored)
     cat > "$TMP_DIR/jenkins-get.sh" << FAKE
 #!/usr/bin/env bash
 path="\$1"
 key="\${path//\//_}"
 response_file="${TMP_DIR}/responses/\${key}"
-if [[ "\${2:-}" =~ ^allBuilds.*\{([0-9]+),([0-9]+)\}\$ ]]; then
-    python3 -c "
-import json, sys
-start, end = int(sys.argv[1]), int(sys.argv[2])
-with open(sys.argv[3]) as f:
-    d = json.load(f)
-d['allBuilds'] = d['allBuilds'][start:end]
-print(json.dumps(d))
-" "\${BASH_REMATCH[1]}" "\${BASH_REMATCH[2]}" "\$response_file"
-    exit
-fi
 [[ -f "\$response_file" ]] && cat "\$response_file" && exit 0
-echo '{}' >&2; exit 404
+echo "ERROR: Jenkins GET returned HTTP 404 for path '\${path}'" >&2; exit 1
 FAKE
     chmod +x "$TMP_DIR/jenkins-get.sh"
     export PATH="$TMP_DIR:$PATH"
 
     # Set up build list and detail for minordomo-steps
-    printf '{"allBuilds":[{"number":1,"url":"https://j/1/","result":"FAILURE","timestamp":%s,"building":false}]}\n' \
-        "$TS" > "$TMP_DIR/responses/job_minordomo-steps_job_main_api_json"
+    printf '{"lastBuild":{"number":1}}\n' \
+        > "$TMP_DIR/responses/job_minordomo-steps_job_main_api_json"
     for job in majordomo minordomo-sweep; do
-        printf '{"allBuilds":[]}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
+        printf '{"lastBuild":null}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
     done
-    python3 -c "import json,sys; print(json.dumps({'description': sys.argv[1], 'actions': []}))" \
-        "$SETUP_DESC" > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_api_json"
+    python3 -c "import json,sys; print(json.dumps({'number':1,'url':'https://j/1/','result':'FAILURE','timestamp':int(sys.argv[1]),'building':False,'description': sys.argv[2], 'actions': []}))" \
+        "$TS" "$SETUP_DESC" > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_api_json"
     # wfapi not needed since we have a structured error
     printf '{"stages":[{"name":"Worker"}]}\n' \
         > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_wfapi_describe"
@@ -225,7 +214,7 @@ EOF
     export FAILED_RUNS_CONFIG_PATH="$TMP_DIR/config.yaml"
 
     NOW="2026-01-10T12:00:00Z"
-    TS="1767621600000"
+    TS="1767621600000"  # 2026-01-05T14:00:00Z — within 7-day window
 
     # Description from write-worker-exit-error.sh for a non-zero claude exit
     WORKER_DESC='{"epic_key":"minordomo-test-1","stage_num":"1","status":"failure","steps":[{"step":"run_worker","status":"error","message":"claude exited 1 without a run log"}],"errors":[{"step":"run_worker","kind":"claude_exit_nonzero","message":"claude exited 1 without a run log","next":"retried on the next run"}]}'
@@ -235,30 +224,19 @@ EOF
 path="\$1"
 key="\${path//\//_}"
 response_file="${TMP_DIR}/responses/\${key}"
-if [[ "\${2:-}" =~ ^allBuilds.*\{([0-9]+),([0-9]+)\}\$ ]]; then
-    python3 -c "
-import json, sys
-start, end = int(sys.argv[1]), int(sys.argv[2])
-with open(sys.argv[3]) as f:
-    d = json.load(f)
-d['allBuilds'] = d['allBuilds'][start:end]
-print(json.dumps(d))
-" "\${BASH_REMATCH[1]}" "\${BASH_REMATCH[2]}" "\$response_file"
-    exit
-fi
 [[ -f "\$response_file" ]] && cat "\$response_file" && exit 0
-echo '{}' >&2; exit 404
+echo "ERROR: Jenkins GET returned HTTP 404 for path '\${path}'" >&2; exit 1
 FAKE
     chmod +x "$TMP_DIR/jenkins-get.sh"
     export PATH="$TMP_DIR:$PATH"
 
-    printf '{"allBuilds":[{"number":1,"url":"https://j/1/","result":"FAILURE","timestamp":%s,"building":false}]}\n' \
-        "$TS" > "$TMP_DIR/responses/job_minordomo-steps_job_main_api_json"
+    printf '{"lastBuild":{"number":1}}\n' \
+        > "$TMP_DIR/responses/job_minordomo-steps_job_main_api_json"
     for job in majordomo minordomo-sweep; do
-        printf '{"allBuilds":[]}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
+        printf '{"lastBuild":null}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
     done
-    python3 -c "import json,sys; print(json.dumps({'description': sys.argv[1], 'actions': []}))" \
-        "$WORKER_DESC" > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_api_json"
+    python3 -c "import json,sys; print(json.dumps({'number':1,'url':'https://j/1/','result':'FAILURE','timestamp':int(sys.argv[1]),'building':False,'description': sys.argv[2], 'actions': []}))" \
+        "$TS" "$WORKER_DESC" > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_api_json"
     printf '{"stages":[{"name":"Worker"}]}\n' \
         > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_wfapi_describe"
 
@@ -291,7 +269,7 @@ EOF
     export FAILED_RUNS_CONFIG_PATH="$TMP_DIR/config.yaml"
 
     NOW="2026-01-10T12:00:00Z"
-    TS="1767621600000"
+    TS="1767621600000"  # 2026-01-05T14:00:00Z — within 7-day window
 
     # Description from publish-stage.sh for a failed publish
     PUBLISH_DESC='{"epic_key":"minordomo-test-1","stage_num":"1","status":"failure","steps":[{"step":"publish_stage","status":"error","message":"push failed"}],"errors":[{"step":"publish_stage","kind":"push_failed","message":"push failed","next":"retried on the next run"}]}'
@@ -301,30 +279,19 @@ EOF
 path="\$1"
 key="\${path//\//_}"
 response_file="${TMP_DIR}/responses/\${key}"
-if [[ "\${2:-}" =~ ^allBuilds.*\{([0-9]+),([0-9]+)\}\$ ]]; then
-    python3 -c "
-import json, sys
-start, end = int(sys.argv[1]), int(sys.argv[2])
-with open(sys.argv[3]) as f:
-    d = json.load(f)
-d['allBuilds'] = d['allBuilds'][start:end]
-print(json.dumps(d))
-" "\${BASH_REMATCH[1]}" "\${BASH_REMATCH[2]}" "\$response_file"
-    exit
-fi
 [[ -f "\$response_file" ]] && cat "\$response_file" && exit 0
-echo '{}' >&2; exit 404
+echo "ERROR: Jenkins GET returned HTTP 404 for path '\${path}'" >&2; exit 1
 FAKE
     chmod +x "$TMP_DIR/jenkins-get.sh"
     export PATH="$TMP_DIR:$PATH"
 
-    printf '{"allBuilds":[{"number":1,"url":"https://j/1/","result":"FAILURE","timestamp":%s,"building":false}]}\n' \
-        "$TS" > "$TMP_DIR/responses/job_minordomo-steps_job_main_api_json"
+    printf '{"lastBuild":{"number":1}}\n' \
+        > "$TMP_DIR/responses/job_minordomo-steps_job_main_api_json"
     for job in majordomo minordomo-sweep; do
-        printf '{"allBuilds":[]}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
+        printf '{"lastBuild":null}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
     done
-    python3 -c "import json,sys; print(json.dumps({'description': sys.argv[1], 'actions': []}))" \
-        "$PUBLISH_DESC" > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_api_json"
+    python3 -c "import json,sys; print(json.dumps({'number':1,'url':'https://j/1/','result':'FAILURE','timestamp':int(sys.argv[1]),'building':False,'description': sys.argv[2], 'actions': []}))" \
+        "$TS" "$PUBLISH_DESC" > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_api_json"
     printf '{"stages":[{"name":"Worker"}]}\n' \
         > "$TMP_DIR/responses/job_minordomo-steps_job_main_1_wfapi_describe"
 
@@ -336,6 +303,59 @@ data = json.loads(sys.stdin.read())
 probs = data['problems']
 keys = [p['key'] for p in probs]
 assert any('publish_stage' in k for k in keys), f'Expected publish_stage in {keys}: {probs}'
+assert not any('unknown' in k for k in keys), f'Found unknown in {keys}'
+"
+}
+
+@test "failed-runs: sweep setup failure classified as minordomo-sweep/setup/job_failed" {
+    TMP_DIR="$BATS_TEST_TMPDIR"
+    mkdir -p "$TMP_DIR/responses"
+
+    cat > "$TMP_DIR/config.yaml" << 'EOF'
+projects:
+  - repo: minordomo
+base_branch: main
+failure_issues:
+  window_days: 7
+  min_runs: 2
+  max_new_per_sweep: 3
+  max_open: 10
+EOF
+    export FAILED_RUNS_CONFIG_PATH="$TMP_DIR/config.yaml"
+
+    NOW="2026-01-10T12:00:00Z"
+    TS="1767621600000"  # 2026-01-05T14:00:00Z — within 7-day window
+
+    # Description that write-job-error.sh produces for a sweep setup failure (setup/job_failed)
+    SWEEP_SETUP_DESC='{"status":"failure","errors":[{"step":"setup","kind":"job_failed","message":"setup failed","next":"check the build log","retried":false}]}'
+
+    cat > "$TMP_DIR/jenkins-get.sh" << FAKE
+#!/usr/bin/env bash
+path="\$1"
+key="\${path//\//_}"
+response_file="${TMP_DIR}/responses/\${key}"
+[[ -f "\$response_file" ]] && cat "\$response_file" && exit 0
+echo "ERROR: Jenkins GET returned HTTP 404 for path '\${path}'" >&2; exit 1
+FAKE
+    chmod +x "$TMP_DIR/jenkins-get.sh"
+    export PATH="$TMP_DIR:$PATH"
+
+    for job in minordomo-steps majordomo; do
+        printf '{"lastBuild":null}\n' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
+    done
+    printf '{"lastBuild":{"number":1}}\n' \
+        > "$TMP_DIR/responses/job_minordomo-sweep_job_main_api_json"
+    python3 -c "import json,sys; print(json.dumps({'number':1,'url':'https://j/1/','result':'FAILURE','timestamp':int(sys.argv[1]),'building':False,'description': sys.argv[2], 'actions': []}))" \
+        "$TS" "$SWEEP_SETUP_DESC" > "$TMP_DIR/responses/job_minordomo-sweep_job_main_1_api_json"
+
+    run python3 "$REPO_ROOT/shared/failed-runs.py" --now "$NOW"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json, sys
+data = json.loads(sys.stdin.read())
+probs = data['problems']
+keys = [p['key'] for p in probs]
+assert any('setup' in k and 'job_failed' in k for k in keys), f'Expected setup/job_failed in {keys}'
 assert not any('unknown' in k for k in keys), f'Found unknown in {keys}'
 "
 }

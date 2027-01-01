@@ -25,10 +25,7 @@ import yaml
 SHARED = Path(__file__).resolve().parent
 JOBS = ['majordomo', 'minordomo-steps', 'minordomo-sweep']
 
-BUILD_LIST_FIELDS = 'allBuilds[number,url,result,timestamp,duration,building]'
-# Jenkins loads each listed build from disk, so one large request can time out.
-BUILD_PAGE_SIZE = 50
-MAX_BUILDS = 500
+MAX_BUILDS = 100
 BUILD_DETAIL_TREE = 'description,actions[_class,parameters[name,value],causes[_class]]'
 
 _config_override = os.environ.get('FAILED_RUNS_CONFIG_PATH', '')
@@ -91,20 +88,60 @@ def _jenkins_get(path: str, tree: str = None) -> dict:
     return json.loads(result.stdout)
 
 
+def _jenkins_get_build(path: str, tree: str):
+    """Fetch one build for the walk, with 404 detection and one retry.
+
+    Returns (build_dict, is_404, error_str):
+      - (dict, False, None) on success
+      - (None, True, None) on HTTP 404
+      - (None, False, error_str) on two consecutive non-404 failures
+    """
+    script = _find_script('jenkins-get.sh')
+    last_err = None
+    for _ in range(2):
+        result = subprocess.run([script, path, tree], capture_output=True, text=True)
+        if result.returncode == 0:
+            return json.loads(result.stdout), False, None
+        if 'HTTP 404' in result.stderr:
+            return None, True, None
+        last_err = (
+            f"jenkins-get.sh returned {result.returncode} for {path}: "
+            f"{result.stderr.strip()[:200]}"
+        )
+    return None, False, last_err
+
+
 def _list_builds(job: str, base_branch: str, cutoff: datetime) -> list:
-    """Return the job's builds, newest first, paging back until one predates cutoff."""
-    path = f"job/{job}/job/{base_branch}/api/json"
+    """Return the job's builds within the window, walking down by build number."""
+    meta_path = f"job/{job}/job/{base_branch}/api/json"
     cutoff_ms = cutoff.timestamp() * 1000
-    builds = {}
-    for start in range(0, MAX_BUILDS, BUILD_PAGE_SIZE):
-        tree = f"{BUILD_LIST_FIELDS}{{{start},{start + BUILD_PAGE_SIZE}}}"
-        page = _jenkins_get(path, tree).get('allBuilds', [])
-        # A build that starts between requests shifts the pages, repeating some builds
-        for build in page:
-            builds.setdefault(build['number'], build)
-        if len(page) < BUILD_PAGE_SIZE or page[-1].get('timestamp', 0) < cutoff_ms:
+
+    meta = _jenkins_get(meta_path, 'lastBuild[number]')
+    last_build = meta.get('lastBuild')
+    if last_build is None:
+        return []
+
+    latest_number = last_build['number']
+    builds = []
+
+    for i in range(MAX_BUILDS):
+        n = latest_number - i
+        if n < 1:
             break
-    return list(builds.values())
+        build_path = f"job/{job}/job/{base_branch}/{n}/api/json"
+        build, is_404, err = _jenkins_get_build(build_path, 'number,url,result,timestamp,building')
+        if is_404:
+            continue
+        if err:
+            raise RuntimeError(err)
+
+        ts_ms = build.get('timestamp', 0)
+        if ts_ms < cutoff_ms:
+            break
+
+        builds.append(build)
+
+    return builds
 
 
 def _get_wfapi_stage(job: str, base_branch: str, build_number: int) -> tuple:
@@ -323,7 +360,7 @@ def main():
         with open(CONFIG_PATH) as f:
             config = yaml.safe_load(f)
         repos = [p['repo'] for p in config.get('projects', []) if 'repo' in p]
-        window_days = config.get('failure_issues', {}).get('window_days', 7)
+        window_days = config.get('failure_issues', {}).get('window_days', 1)
         base_branch = os.environ.get('BASE_BRANCH', config.get('base_branch', 'main'))
     except Exception as e:
         result = {
