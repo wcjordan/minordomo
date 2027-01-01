@@ -63,7 +63,7 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 
 - **Feature branch** — created by the planning agent; holds the spec doc (`docs/planning/<epic-key>-spec.md`) during implementation; the spec is deleted before the PR is marked ready
 - **Task branches** — used by the planning agent only; named `task/<epic-key>`
-- **task → feature PR** — the plan PR; merging it approves the plan
+- **task → feature PR** — the plan PR; opened ready for review (not draft); merging it approves the plan
 - **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are done, Majordomo cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
 - **Partial branches** — `partial/<epic-key>-<stage>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
 

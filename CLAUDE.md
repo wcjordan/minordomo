@@ -161,6 +161,8 @@ make test
 
 Runs shellcheck, a prompt validation script, a dry run of the setup scripts, `make check-safety`, and bats unit tests (`test/bats/`). Run before committing changes to shell scripts or system prompts.
 
+For running the tests in a Claude Code cloud session, see [`docs/setup/cloud-session-tests.md`](docs/setup/cloud-session-tests.md).
+
 ---
 
 ## Tracking Work
