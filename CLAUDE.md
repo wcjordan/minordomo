@@ -40,10 +40,11 @@ echo '{"tool_input": {"command": "git push origin main"}}' | shared/pre-bash-gua
 
 ## Cloud Session Constraints
 
-The Librarian and the planning agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in three ways:
+The Librarian and the planning agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in four ways:
 
 - **`gh issue`, `gh pr` and GraphQL calls are blocked.** Use `gh api` REST calls instead. Scripts that need GraphQL, such as `shared/gh-verify-trusted-edit.sh` (and so most `shared/gh-checklist.sh` actions), only work from Jenkins jobs.
 - **Branches default to a `claude/` prefix.** Prompts must explicitly tell Claude to use a different branch name, e.g. `task/<epic-key>` or `librarian/<date>`.
+- **PRs are opened as drafts by default.** Prompts that want a PR ready for review must say so explicitly and pass `--field draft=false` (not `-f` or `--raw-field`, which send the string `"false"` and are treated as truthy by the API).
 - **Only single-repo sessions load the repo's `CLAUDE.md` and `.claude/settings.json` (including hooks).** Multi-repo sessions load neither, so prefer single-repo sessions. `shared/agent-settings.json` and `shared/pre-bash-guard.sh` are not deployed in either case, so state the safety rules inline in the prompt, as `minordomo-plan/system-prompt-cloud.md` does.
 
 ---
