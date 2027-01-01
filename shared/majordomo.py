@@ -565,6 +565,68 @@ def step_create_impl_tasks(config: dict, dry_run: bool) -> tuple[dict, list]:
     return entry, errors
 
 
+def _launch_cloud_worker(config: dict, repo: str, issue_number: int, epic_key: str,
+                         start_stage_num: int, errors: list) -> tuple[dict, list]:
+    """Launch a cloud worker session. Caller already holds the claim."""
+    base_branch = config.get("base_branch", "main")
+    cmd = [_find_script("launch-cloud-worker.py"),
+           repo, base_branch, epic_key, str(issue_number), str(start_stage_num)]
+    rc, _, stderr, timed_out = run_check(cmd, dry_run=False, timeout=180)
+
+    if rc == 0:
+        return ({"step": "launch_worker", "status": "ok",
+                 "worker_launched": True,
+                 "worker_kind": "claude",
+                 "epic_key": epic_key,
+                 "start_stage_num": start_stage_num,
+                 "repo": repo}, errors)
+
+    if timed_out:
+        msg = "launch-cloud-worker.py timed out; claim kept; sweep releases it after 12h"
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "claim kept; the sweep releases it after 12 hours",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    if rc == 3:
+        # Merge conflict — apply-needs-input.sh releases the claim
+        conflict_msg = (
+            f"Cloud worker could not start for {repo}#{issue_number} ({epic_key}) "
+            f"stage {start_stage_num}: merge conflict merging base branch into feature branch. "
+            f"Resolve the conflict manually and remove the needs-input label to retry."
+        )
+        subprocess.run(
+            [_find_script("apply-needs-input.sh"), repo, str(issue_number), conflict_msg],
+            capture_output=True, text=True, timeout=60, check=False
+        )
+        msg = f"launch-cloud-worker.py exited 3 (merge conflict): {stderr.strip()[-300:]}"
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "needs-input applied; human must resolve merge conflict",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    if rc == 4:
+        msg = ("launch-cloud-worker.py timed out triggering cloud routine; "
+               "session may be running; claim kept; sweep releases it after 12h")
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "claim kept; the sweep releases it after 12 hours",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    # rc == 1 (or unexpected): release claim, retry next run
+    subprocess.run([_find_script("gh-claim-stage.sh"), "release", repo, str(issue_number)],
+                   capture_output=True, text=True, timeout=30, check=False)
+    msg = f"launch-cloud-worker.py exited {rc}: {stderr.strip()[-300:]}"
+    errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                              "claim released; retried on the next run",
+                              repo=repo, issue=issue_number))
+    return ({"step": "launch_worker", "status": "error",
+             "worker_launched": False}, errors)
+
+
 def step_launch_worker(config: dict, dry_run: bool,
                        planning_launched: bool,
                        seen_impl_warnings: set) -> tuple[dict, list]:
@@ -607,12 +669,18 @@ def step_launch_worker(config: dict, dry_run: bool,
     epic_key = target["epic_key"]
     start_stage_num = target["start_stage_num"]
 
+    # Determine worker kind from project config
+    worker_kind = next(
+        (p.get("worker") for p in config.get("projects", []) if p["repo"] == repo),
+        None
+    ) or "jenkins"
+
     if dry_run:
         return ({"step": "launch_worker", "status": "ok",
                  "worker_launched": False,
                  "dry_run": True,
-                 "actions": [f"would launch worker for {repo}#{issue_number} ({epic_key}) "
-                              f"stage {start_stage_num}"]}, errors)
+                 "actions": [f"would launch {worker_kind} worker for {repo}#{issue_number} "
+                              f"({epic_key}) stage {start_stage_num}"]}, errors)
 
     # Claim the stage
     cmd_claim = [_find_script("gh-claim-stage.sh"), "claim", repo, str(issue_number)]
@@ -623,6 +691,11 @@ def step_launch_worker(config: dict, dry_run: bool,
                                   "retried on the next run", repo=repo, issue=issue_number))
         return ({"step": "launch_worker", "status": "error",
                  "worker_launched": False}, errors)
+
+    if worker_kind == "claude":
+        return _launch_cloud_worker(
+            config, repo, issue_number, epic_key, start_stage_num, errors
+        )
 
     # Trigger the Jenkins job
     cmd_trigger = [_find_script("jenkins-trigger.sh"), "minordomo-steps",
@@ -651,6 +724,7 @@ def step_launch_worker(config: dict, dry_run: bool,
 
     return ({"step": "launch_worker", "status": "ok",
              "worker_launched": True,
+             "worker_kind": "jenkins",
              "epic_key": epic_key,
              "start_stage_num": start_stage_num,
              "repo": repo}, errors)

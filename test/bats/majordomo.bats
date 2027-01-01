@@ -1015,6 +1015,224 @@ EOF
     [ ! -s "$TRIGGER_LOG" ]
 }
 
+@test "worker: cloud worker launched when repo has worker=claude setting" {
+    # Config with worker=claude for chalk
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: claude
+base_branch: main
+EOF
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    CLOUD_TRIGGER_LOG="$BATS_TEST_TMPDIR/cloud-trigger-calls.txt"
+    touch "$CLOUD_TRIGGER_LOG"
+    cat > "$MOCKS/launch-cloud-worker.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$CLOUD_TRIGGER_LOG", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+sys.exit(0)
+EOF
+    chmod +x "$MOCKS/launch-cloud-worker.py"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":2,"has_done_stages":true}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field launch_worker worker_launched)" == "True" ]]
+    [[ "$(get_step_field launch_worker worker_kind)" == "claude" ]]
+
+    # stage-in-progress claimed before launcher called
+    LABELS=$(gh_state '.chalk.issues["15"].labels | join(",")')
+    [[ "$LABELS" == *"stage-in-progress"* ]]
+
+    # launch-cloud-worker.py called with the right args
+    grep -q "chalk main chalk-impl_epic-15 15 2" "$CLOUD_TRIGGER_LOG"
+
+    # jenkins-trigger.sh NOT called
+    [ ! -s "$BATS_TEST_TMPDIR/jenkins-calls.txt" ] || ! grep -q "chalk" "$BATS_TEST_TMPDIR/jenkins-calls.txt"
+}
+
+@test "worker: jenkins worker launched when no worker setting (default)" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
+    cat > "$MOCKS/jenkins-trigger.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$TRIGGER_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/jenkins-trigger.sh"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field launch_worker worker_launched)" == "True" ]]
+    [[ "$(get_step_field launch_worker worker_kind)" == "jenkins" ]]
+    grep -q "chalk-impl_epic-15" "$TRIGGER_LOG"
+}
+
+@test "worker: cloud exit 1 releases claim and exits with error" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: claude
+base_branch: main
+EOF
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/launch-cloud-worker.py" <<'EOF'
+#!/usr/bin/env python3
+import sys
+print("ERROR: not started", file=sys.stderr)
+sys.exit(1)
+EOF
+    chmod +x "$MOCKS/launch-cloud-worker.py"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    [[ "$(get_step_field launch_worker worker_launched)" == "False" ]]
+
+    # Claim released
+    LABELS=$(gh_state '.chalk.issues["15"].labels | join(",")')
+    [[ "$LABELS" != *"stage-in-progress"* ]]
+}
+
+@test "worker: cloud exit 3 (merge conflict) applies needs-input" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: claude
+base_branch: main
+EOF
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/launch-cloud-worker.py" <<'EOF'
+#!/usr/bin/env python3
+import sys
+print("merge conflict", file=sys.stderr)
+sys.exit(3)
+EOF
+    chmod +x "$MOCKS/launch-cloud-worker.py"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    NEEDS_INPUT_LOG="$BATS_TEST_TMPDIR/needs-input-calls.txt"
+    cat > "$MOCKS/apply-needs-input.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$NEEDS_INPUT_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/apply-needs-input.sh"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    [[ "$(get_step_field launch_worker worker_launched)" == "False" ]]
+
+    # apply-needs-input.sh should have been called
+    [ -s "$NEEDS_INPUT_LOG" ]
+    grep -q "chalk 15" "$NEEDS_INPUT_LOG"
+}
+
+@test "worker: cloud exit 4 (trigger timeout) keeps claim" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: claude
+base_branch: main
+EOF
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/launch-cloud-worker.py" <<'EOF'
+#!/usr/bin/env python3
+import sys
+print("trigger timed out", file=sys.stderr)
+sys.exit(4)
+EOF
+    chmod +x "$MOCKS/launch-cloud-worker.py"
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    [[ "$(get_step_field launch_worker worker_launched)" == "False" ]]
+
+    # Claim kept (stage-in-progress still set)
+    LABELS=$(gh_state '.chalk.issues["15"].labels | join(",")')
+    [[ "$LABELS" == *"stage-in-progress"* ]]
+}
+
+@test "worker: dry run names claude worker kind" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: claude
+base_branch: main
+EOF
+    setup_fake_gh '{"chalk":{"issues":{
+        "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/gh-list-impl-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '[{"epic_key":"chalk-impl_epic-15","issue_number":15,"repo":"chalk","priority":2,"start_stage_num":1,"has_done_stages":false}]'
+EOF
+    chmod +x "$MOCKS/gh-list-impl-ready.sh"
+
+    run_majordomo --dry-run
+    [ "$status" -eq 0 ]
+    ACTIONS=$(get_step_field launch_worker actions)
+    [[ "$ACTIONS" == *"claude"* ]]
+    ! grep -qE "(POST|PATCH|DELETE)" "$GH_CALLS"
+}
+
 @test "worker: no worker if claim fails" {
     setup_fake_gh '{"chalk":{"issues":{
         "15":{"title":"Impl Epic","labels":["state:implementing","P2","pipeline-ingested","stage-in-progress"],"state":"open"}

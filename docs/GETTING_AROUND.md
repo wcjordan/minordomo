@@ -69,7 +69,9 @@ minordomo/
 │   ├── resolve-epic-key.sh — Prints an issue's epic key; reuses an existing key if there is one
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
 │   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; called by majordomo.py
+│   ├── git_helpers.py      — Shared git/subprocess helpers (clone, identity, script lookup) for Python scripts
 │   ├── worker_session.py   — Cloud worker session records: build, parse, find current; CLI: owns-claim
+│   ├── launch-cloud-worker.py — Launches a cloud worker session: merges base branch (stage 1), posts record, triggers, edits link
 │   ├── sweep-stale-tasks.sh — Releases stale stage claims; called by run-sweep.sh
 │   ├── run-sweep.sh        — Sweep entry point: runs sweep-stale-tasks.sh then file-failure-issues.py; dry-run on non-base branches
 │   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
