@@ -259,8 +259,13 @@ def step_publish_cloud_stages(config: dict, dry_run: bool) -> tuple[dict, list]:
                 print(f"[dry-run] would publish cloud stages for {repo}#{number} ({epic_key})")
                 continue
 
+            worker_sessions_cfg = config.get("worker_sessions") or {}
+            stalled_hours = float(worker_sessions_cfg.get("stalled_hours", 3))
+            max_attempts = int(worker_sessions_cfg.get("max_attempts", 2))
             cmd_publish = [_find_script("publish-cloud-stages.py"),
-                           repo, base_branch, epic_key, str(number)]
+                           repo, base_branch, epic_key, str(number),
+                           "--stalled-hours", str(stalled_hours),
+                           "--max-attempts", str(max_attempts)]
             rc_pub, _, stderr_pub, timed_out_pub = run_check(
                 cmd_publish, dry_run=False, timeout=300
             )

@@ -163,6 +163,51 @@ def claim_owner(repo: str, issue_number: int) -> str:
     return "jenkins"
 
 
+def needs_input_timeline(repo: str, issue_number: int) -> tuple:
+    """Get needs-input label status and timeline events.
+
+    Returns (is_currently_set, last_added_at, last_removed_at).
+    is_currently_set: bool — whether needs-input is on the issue right now.
+    last_added_at: str|None — ISO timestamp of the most recent labeled event.
+    last_removed_at: str|None — ISO timestamp of the most recent unlabeled event.
+    Raises RuntimeError if GitHub could not be read.
+    """
+    labels = _fetch_paginated(f"/repos/wcjordan/{repo}/issues/{issue_number}/labels")
+    is_set = any(lbl.get("name") == "needs-input" for lbl in labels)
+
+    timeline = _fetch_paginated(f"/repos/wcjordan/{repo}/issues/{issue_number}/timeline")
+    last_added_at = None
+    last_removed_at = None
+    for event in timeline:
+        if (event.get("label") or {}).get("name") != "needs-input":
+            continue
+        created_at = event.get("created_at", "")
+        if event.get("event") == "labeled":
+            if last_added_at is None or created_at > last_added_at:
+                last_added_at = created_at
+        elif event.get("event") == "unlabeled":
+            if last_removed_at is None or created_at > last_removed_at:
+                last_removed_at = created_at
+
+    return is_set, last_added_at, last_removed_at
+
+
+def all_session_records(repo: str, issue_number: int) -> list:
+    """Get all session records including failed ones, sorted by created_at.
+
+    Raises RuntimeError if GitHub could not be read.
+    """
+    comments = _fetch_paginated(f"/repos/wcjordan/{repo}/issues/{issue_number}/comments")
+    records = []
+    for comment in comments:
+        record = parse_record(comment)
+        if record is None:
+            continue
+        records.append(record)
+    records.sort(key=lambda r: r.get("_comment_created_at", ""))
+    return records
+
+
 def main():
     args = sys.argv[1:]
     if len(args) < 3 or args[0] != "owns-claim":

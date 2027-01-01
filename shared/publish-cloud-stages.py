@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SHARED = Path(__file__).resolve().parent
@@ -125,6 +126,21 @@ def _release_claim(repo: str, issue_number: str) -> None:
     )
 
 
+def _post_comment(repo: str, issue_number: str, body: str) -> None:
+    """Post a comment to the GH issue. Warns on failure."""
+    result = subprocess.run(
+        ["gh", "api", "--method", "POST",
+         f"/repos/wcjordan/{repo}/issues/{issue_number}/comments",
+         "-f", f"body={body}"],
+        capture_output=True, text=True, timeout=30
+    )
+    if result.returncode != 0:
+        print(
+            f"WARNING: could not post comment: {result.stderr.strip()[-200:]}",
+            file=sys.stderr
+        )
+
+
 def _branch_exists_remote(clone_dir: str, branch: str) -> bool:
     """Check if a branch exists on the remote."""
     result = git(["ls-remote", "--heads", "origin", branch], cwd=clone_dir)
@@ -133,7 +149,13 @@ def _branch_exists_remote(clone_dir: str, branch: str) -> bool:
 
 def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
              feature_branch, work_branch, first_unticked, session_url):
-    """Core publish logic. Runs inside the cloned working directory."""
+    """Core publish logic. Returns (exit_code, stages_remain).
+
+    stages_remain=True means stages are still outstanding after this call and
+    the caller should run the stalled-session check.
+    stages_remain=False means either all done, needs-input was applied (claim
+    already released), or a hard error occurred.
+    """
     git_env = git_identity_env()
 
     # Checkout feature branch
@@ -142,7 +164,7 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
                   cwd=clone_dir)
     except RuntimeError as e:
         print(f"publish-cloud-stages: could not checkout {feature_branch}: {e}", file=sys.stderr)
-        sys.exit(1)
+        return 1, False
 
     # Step 3: Check if first_unticked stage is already on the feature branch (retry case).
     already_on_feature = _stages_on_ref(clone_dir, "HEAD", epic_key)
@@ -159,20 +181,20 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
                 f"publish-cloud-stages: complete-stage failed for stage {next_stage}: {e}",
                 file=sys.stderr
             )
-            sys.exit(1)
+            return 1, False
         print(f"Completed tick for already-pushed stage {next_stage} of {epic_key}", flush=True)
         if cs_result.get("all_done"):
             _release_claim(repo, issue_number)
-            sys.exit(0)
+            return 0, False
         # Re-read first unchecked
         try:
             next_stage = _get_first_unchecked(repo, issue_number)
         except RuntimeError as e:
             print(f"publish-cloud-stages: {e}", file=sys.stderr)
-            sys.exit(1)
+            return 1, False
         if next_stage is None:
             _release_claim(repo, issue_number)
-            sys.exit(0)
+            return 0, False
         # Refresh what's on feature branch
         already_on_feature = _stages_on_ref(clone_dir, "HEAD", epic_key)
 
@@ -186,14 +208,14 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
     new_commits = [h.strip() for h in result.stdout.splitlines() if h.strip()]
 
     if not new_commits:
-        sys.exit(0)
+        return 0, True
 
     # Step 5: Validate commits and build ordered list of stages to publish.
     try:
         checklist_count = _get_checklist_count(repo, issue_number)
     except RuntimeError as e:
         print(f"publish-cloud-stages: {e}", file=sys.stderr)
-        sys.exit(1)
+        return 1, False
 
     stages_to_publish = []  # [(commit_hash, stage_num), ...]
     invalid_reason = None
@@ -258,7 +280,7 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
                     f"Resolve manually or answer in the cloud session: {session_url}"
                 )
                 _apply_needs_input(repo, issue_number, msg)
-                sys.exit(0)
+                return 0, False
 
         try:
             git_check(["push", "origin", feature_branch], cwd=clone_dir, env=git_env)
@@ -267,7 +289,7 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
                 f"publish-cloud-stages: push failed for stage {stage_num}: {e}",
                 file=sys.stderr
             )
-            sys.exit(1)
+            return 1, False
 
         try:
             cs_result = _run_complete_stage(
@@ -278,13 +300,13 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
                 f"publish-cloud-stages: complete-stage failed for stage {stage_num}: {e}",
                 file=sys.stderr
             )
-            sys.exit(1)
+            return 1, False
 
         print(f"Published stage {stage_num} for {epic_key}", flush=True)
 
         if cs_result.get("all_done"):
             _release_claim(repo, issue_number)
-            sys.exit(0)
+            return 0, False
 
     # Handle invalid commit if any (valid prefix already published above).
     if invalid_reason:
@@ -293,8 +315,105 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
             f"Cloud session: {session_url}"
         )
         _apply_needs_input(repo, issue_number, msg)
+        return 0, False
 
-    sys.exit(0)
+    return 0, True
+
+
+def _parse_iso_utc(ts: str) -> datetime:
+    """Parse an ISO 8601 timestamp and return a UTC-aware datetime."""
+    if not ts:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    return dt.astimezone(timezone.utc)
+
+
+def _get_latest_work_commit_time(clone_dir: str, work_branch: str) -> str | None:
+    """Return the committer timestamp of the latest commit on work_branch, in ISO 8601 UTC."""
+    result = git(["log", "-1", "--format=%cI", f"origin/{work_branch}"], cwd=clone_dir)
+    ts = result.stdout.strip()
+    if not ts:
+        return None
+    return _parse_iso_utc(ts).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _check_stalled_session(
+    clone_dir: str,
+    repo: str,
+    epic_key: str,
+    issue_number: str,
+    work_branch: str,
+    record: dict,
+    first_unticked: int,
+    stalled_hours: float,
+    max_attempts: int,
+) -> None:
+    """Decide what to do with the claim when stages remain after publishing.
+
+    Case 1: needs-input is set → do nothing.
+    Case 2: needs-input was added after last activity and has since been removed → release claim.
+    Case 3: last activity is over stalled_hours ago → handle stalled session.
+    Case 4: session is still working → do nothing.
+
+    Raises RuntimeError if GitHub could not be read (caller exits 1, keeping the claim).
+    """
+    latest_commit_time = _get_latest_work_commit_time(clone_dir, work_branch)
+    record_time = record.get("_comment_created_at", "")
+    if latest_commit_time and latest_commit_time > record_time:
+        last_activity = latest_commit_time
+    else:
+        last_activity = record_time
+
+    # Raises RuntimeError on GH failure — caller must propagate.
+    is_set, last_added_at, last_removed_at = worker_session.needs_input_timeline(
+        repo, int(issue_number)
+    )
+
+    # Case 1: needs-input is currently set — a person has to answer.
+    if is_set:
+        return
+
+    # Case 2: needs-input was added after last activity and has since been removed.
+    if (last_added_at and last_removed_at
+            and last_added_at >= last_activity
+            and last_removed_at > last_added_at):
+        _release_claim(repo, issue_number)
+        return
+
+    # Case 3: last activity is over stalled_hours ago — session has stopped.
+    stalled_threshold = datetime.now(timezone.utc) - timedelta(hours=stalled_hours)
+    last_activity_dt = _parse_iso_utc(last_activity)
+    if last_activity_dt < stalled_threshold:
+        since_time = last_removed_at or ""
+        all_recs = worker_session.all_session_records(repo, int(issue_number))
+        count = sum(
+            1 for r in all_recs
+            if r.get("status") != "failed"
+            and r.get("start_stage") == first_unticked
+            and r.get("_comment_created_at", "") >= since_time
+        )
+
+        session_url = record.get("session_url", "")
+        if count < max_attempts:
+            comment = (
+                f"Cloud worker session stalled for `{epic_key}`. "
+                f"A new session will continue from stage {first_unticked}. "
+                f"Last session: {session_url}. "
+                f"You may want to archive the old session if it is still open."
+            )
+            _post_comment(repo, issue_number, comment)
+            _release_claim(repo, issue_number)
+        else:
+            msg = (
+                f"{count} cloud worker session(s) have stopped on stage {first_unticked} "
+                f"of `{epic_key}`. "
+                f"Please investigate and remove the `needs-input` label to allow new attempts. "
+                f"Last session: {session_url}."
+            )
+            _apply_needs_input(repo, issue_number, msg)
+        return
+
+    # Case 4: session is still working — do nothing.
 
 
 def main():
@@ -303,12 +422,18 @@ def main():
     parser.add_argument("base_branch")
     parser.add_argument("epic_key")
     parser.add_argument("issue_number")
+    parser.add_argument("--stalled-hours", type=float, default=3.0,
+                        help="Hours of inactivity before a session is considered stalled")
+    parser.add_argument("--max-attempts", type=int, default=2,
+                        help="Max stalled sessions on a stage before asking for input")
     args = parser.parse_args()
 
     repo = args.repo
     base_branch = args.base_branch
     epic_key = args.epic_key
     issue_number = args.issue_number
+    stalled_hours = args.stalled_hours
+    max_attempts = args.max_attempts
     feature_branch = f"feature/{epic_key}"
 
     dry_run = os.environ.get("MAJORDOMO_DRY_RUN") == "1"
@@ -373,10 +498,37 @@ def main():
             )
             sys.exit(1)
 
-        _publish(
+        exit_code, stages_remain = _publish(
             clone_dir, repo, base_branch, epic_key, issue_number,
             feature_branch, work_branch, first_unticked, session_url
         )
+
+        if exit_code != 0:
+            sys.exit(exit_code)
+
+        if stages_remain:
+            try:
+                # Re-read first_unticked after any publishing in this run.
+                current_unticked = _get_first_unchecked(repo, issue_number)
+            except RuntimeError as e:
+                print(f"publish-cloud-stages: {e}", file=sys.stderr)
+                sys.exit(1)
+            if current_unticked is not None:
+                try:
+                    _check_stalled_session(
+                        clone_dir, repo, epic_key, issue_number,
+                        work_branch, record, current_unticked,
+                        stalled_hours, max_attempts,
+                    )
+                except RuntimeError as e:
+                    print(
+                        f"publish-cloud-stages: stalled session check failed for "
+                        f"{repo}#{issue_number}: {e}",
+                        file=sys.stderr
+                    )
+                    sys.exit(1)
+
+        sys.exit(0)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

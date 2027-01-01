@@ -567,3 +567,541 @@ EOF
     [ "$status" -eq 1 ]
     [ ! -s "$COMPLETE_STAGE_CALLS" ]
 }
+
+# ---------------------------------------------------------------------------
+# Stalled session: needs-input is currently set (case 1) — do nothing
+# ---------------------------------------------------------------------------
+
+run_script_with_stalled_args() {
+    run python3 "$SCRIPT" myrepo main "$EPIC_KEY" 42 --stalled-hours 3 --max-attempts 2
+    echo "$output"
+}
+
+@test "stalled: needs-input currently set — claim kept, no comment posted" {
+    setup_work_branch
+    add_stage_commit 1
+    push_work_branch
+    return_to_main
+
+    # Mark the issue with needs-input and add it to the timeline
+    OLD_TS="$(hours_ago 5)"
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing", "needs-input"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLD_TS"},
+          {"event": "labeled", "label": {"name": "needs-input"}, "created_at": "$OLD_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # Claim not released
+    [ ! -s "$CLAIM_CALLS" ]
+    # No stalled comment posted (only gh api POST via needs-input mock)
+    [ ! -s "$NEEDS_INPUT_CALLS" ]
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: needs-input answered on the issue (case 2) — release claim
+# ---------------------------------------------------------------------------
+
+@test "stalled: needs-input added after last activity then removed — claim released" {
+    # Stage 1 was already published (on feature branch) at OLD_TS.
+    # The work branch tip is also that old commit — no new commits to publish.
+    # needs-input was added at OLD_TS and removed later.
+    # last_activity = OLD_TS → case 2 triggers → release claim.
+    OLD_TS="$(hours_ago 5)"
+    REMOVED_TS="$(hours_ago 1)"
+
+    # Create work branch with a stage-1 commit at OLD_TS
+    setup_work_branch
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty \
+        -m "$(printf "Stage 1\n\nEpic-Stage: %s/1" "$EPIC_KEY")" -q
+    git -C "$INIT" push origin "$WORK_BRANCH" -q 2>/dev/null
+
+    # Advance feature branch to include that same commit (stage 1 already published)
+    git -C "$INIT" checkout "$FEATURE_BRANCH" -q 2>/dev/null
+    git -C "$INIT" merge --ff-only "$WORK_BRANCH" -q 2>/dev/null
+    git -C "$INIT" push origin "$FEATURE_BRANCH" -q 2>/dev/null
+    git -C "$INIT" checkout main -q 2>/dev/null
+
+    # first-unchecked is now 2 (stage 1 was ticked)
+    export FIRST_UNCHECKED=2
+
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLD_TS"},
+          {"event": "labeled", "label": {"name": "needs-input"}, "created_at": "$OLD_TS"},
+          {"event": "unlabeled", "label": {"name": "needs-input"}, "created_at": "$REMOVED_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # Claim released (case 2: needs-input was added after last activity and removed)
+    grep -q "release myrepo 42" "$CLAIM_CALLS"
+    # No needs-input applied
+    [ ! -s "$NEEDS_INPUT_CALLS" ]
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: session working (case 4) — do nothing
+# ---------------------------------------------------------------------------
+
+@test "stalled: recent activity — claim kept (session still working)" {
+    setup_work_branch
+    add_stage_commit 1
+    push_work_branch
+    return_to_main
+
+    # The work branch has a recent commit (setup just ran), no needs-input
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # No claim release, no needs-input
+    [ ! -s "$CLAIM_CALLS" ]
+    [ ! -s "$NEEDS_INPUT_CALLS" ]
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: first stall on a stage (case 3 < max_attempts) — release and comment
+# ---------------------------------------------------------------------------
+
+@test "stalled: first stall (1 of 2 attempts) — claim released with comment" {
+    setup_work_branch
+    add_stage_commit 1
+    push_work_branch
+    return_to_main
+
+    OLD_TS="$(hours_ago 5)"
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLD_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    # Force old timestamp on the work branch commit
+    git -C "$REMOTE" update-ref "refs/heads/$WORK_BRANCH" \
+        "$(git -C "$REMOTE" rev-list -1 "$WORK_BRANCH")" 2>/dev/null || true
+    # Rewrite the branch timestamp via init repo
+    git -C "$INIT" checkout "$WORK_BRANCH" -q 2>/dev/null
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty --amend --no-edit -q 2>/dev/null
+    git -C "$INIT" push origin "$WORK_BRANCH" --force -q 2>/dev/null
+    return_to_main
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # Claim released
+    grep -q "release myrepo 42" "$CLAIM_CALLS"
+    # No needs-input label applied
+    [ ! -s "$NEEDS_INPUT_CALLS" ]
+    # A comment was posted (via gh api POST)
+    grep -qE "POST.*issues/42/comments" "$GH_CALLS"
+    # The comment mentions stage 1 and the session URL
+    gh_state '.myrepo.issues["42"].comments[-1].body' | grep -q "stage 1"
+    gh_state '.myrepo.issues["42"].comments[-1].body' | grep -q "sess-abc"
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: second stall on same stage (case 3 >= max_attempts) — needs-input
+# ---------------------------------------------------------------------------
+
+@test "stalled: second stall on same stage — needs-input applied" {
+    setup_work_branch
+    add_stage_commit 1
+    push_work_branch
+    return_to_main
+
+    OLD_TS="$(hours_ago 5)"
+    OLDER_TS="$(hours_ago 10)"
+
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"claude/$EPIC_KEY-20240101000000\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-old\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLDER_TS"
+          },
+          {
+            "id": 2,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLDER_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    # Force old timestamp on the work branch commit
+    git -C "$INIT" checkout "$WORK_BRANCH" -q 2>/dev/null
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty --amend --no-edit -q 2>/dev/null
+    git -C "$INIT" push origin "$WORK_BRANCH" --force -q 2>/dev/null
+    return_to_main
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # needs-input applied
+    grep -q "myrepo 42" "$NEEDS_INPUT_CALLS"
+    # The message mentions count and session URL
+    grep -q "sess-abc" "$NEEDS_INPUT_CALLS"
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: removing needs-input after max_attempts allows new attempts
+# ---------------------------------------------------------------------------
+
+@test "stalled: needs-input removed after max_attempts — new attempt allowed" {
+    setup_work_branch
+    add_stage_commit 1
+    push_work_branch
+    return_to_main
+
+    OLD_TS="$(hours_ago 5)"
+    OLDER_TS="$(hours_ago 10)"
+    REMOVED_TS="$(hours_ago 2)"
+
+    # Two previous sessions that stalled + needs-input was set then removed
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"claude/$EPIC_KEY-20231201000000\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-1\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLDER_TS"
+          },
+          {
+            "id": 2,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLDER_TS"},
+          {"event": "labeled", "label": {"name": "needs-input"}, "created_at": "$OLDER_TS"},
+          {"event": "unlabeled", "label": {"name": "needs-input"}, "created_at": "$REMOVED_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    # Force old timestamp
+    git -C "$INIT" checkout "$WORK_BRANCH" -q 2>/dev/null
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty --amend --no-edit -q 2>/dev/null
+    git -C "$INIT" push origin "$WORK_BRANCH" --force -q 2>/dev/null
+    return_to_main
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # The two sessions were BEFORE needs-input was removed (REMOVED_TS).
+    # Since records created before REMOVED_TS don't count, count = 0 < max_attempts.
+    # So: release claim with comment (not needs-input).
+    grep -q "release myrepo 42" "$CLAIM_CALLS"
+    [ ! -s "$NEEDS_INPUT_CALLS" ]
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: question answered in the session (case 4 — session still working)
+# ---------------------------------------------------------------------------
+
+@test "stalled: needs-input added then later stage published then removed — claim kept" {
+    # Stage 1 was published after needs-input was added.
+    # Stage 2 is on the work branch with a recent commit (session still working).
+    # Human then removed needs-input.
+    # last_activity = recent commit of stage 2 → AFTER last_added_at → case 2 fails.
+    # Recent activity → case 3 fails (not stalled).
+    # → Case 4: do nothing (claim kept).
+
+    OLDEST_TS="$(hours_ago 3)"   # record created
+    OLDER_TS="$(hours_ago 2)"    # needs-input added
+    REMOVED_TS="$(hours_ago 0.5)" # needs-input removed
+
+    # Create work branch, add stage 1 at OLDER_TS
+    setup_work_branch
+    GIT_COMMITTER_DATE="$OLDER_TS" GIT_AUTHOR_DATE="$OLDER_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty \
+        -m "$(printf "Stage 1\n\nEpic-Stage: %s/1" "$EPIC_KEY")" -q
+    git -C "$INIT" push origin "$WORK_BRANCH" -q 2>/dev/null
+
+    # Advance feature branch to include stage 1 (already published)
+    git -C "$INIT" checkout "$FEATURE_BRANCH" -q 2>/dev/null
+    git -C "$INIT" merge --ff-only "$WORK_BRANCH" -q 2>/dev/null
+    git -C "$INIT" push origin "$FEATURE_BRANCH" -q 2>/dev/null
+
+    # Switch back to work branch, add stage 2 with current (recent) timestamp
+    git -C "$INIT" checkout "$WORK_BRANCH" -q 2>/dev/null
+    add_stage_commit 2
+    git -C "$INIT" push origin "$WORK_BRANCH" -q 2>/dev/null
+
+    git -C "$INIT" checkout main -q 2>/dev/null
+
+    # first-unchecked is 2 (stage 1 already ticked)
+    export FIRST_UNCHECKED=2
+
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLDEST_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLDEST_TS"},
+          {"event": "labeled", "label": {"name": "needs-input"}, "created_at": "$OLDER_TS"},
+          {"event": "unlabeled", "label": {"name": "needs-input"}, "created_at": "$REMOVED_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # Stage 2 is published from the work branch
+    feature_has_trailer "Epic-Stage: $EPIC_KEY/2"
+
+    # After publishing stage 2, stages_remain=True; stalled check runs.
+    # latest_commit_time = recent (stage 2 commit timestamp) → not stalled.
+    # Case 4: session still working — no claim release, no needs-input.
+    [ ! -s "$CLAIM_CALLS" ]
+    [ ! -s "$NEEDS_INPUT_CALLS" ]
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: GH timeline read error — exits 1 (claim kept)
+# ---------------------------------------------------------------------------
+
+@test "stalled: GH error reading labels — exits 1, claim kept" {
+    setup_work_branch
+    add_stage_commit 1
+    push_work_branch
+    return_to_main
+
+    OLD_TS="$(hours_ago 5)"
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLD_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    # Force old timestamp on work branch
+    git -C "$INIT" checkout "$WORK_BRANCH" -q 2>/dev/null
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty --amend --no-edit -q 2>/dev/null
+    git -C "$INIT" push origin "$WORK_BRANCH" --force -q 2>/dev/null
+    return_to_main
+
+    # Break the labels endpoint (used by needs_input_timeline)
+    export GH_FAIL="issues/42/labels"
+
+    run_script_with_stalled_args
+    [ "$status" -eq 1 ]
+    # Claim not released
+    [ ! -s "$CLAIM_CALLS" ]
+}
+
+# ---------------------------------------------------------------------------
+# Stalled: session stopped after publishing stage 2 — new session starts at 3
+# ---------------------------------------------------------------------------
+
+@test "stalled: stopped after publishing stage 2 — claim released, next stage is 3" {
+    # Stages 1 and 2 already published (on feature branch).
+    # Work branch tip has stage 2 commit at OLD_TS with no stage 3 commit.
+    # Session is stalled (3-stage checklist, stages 1-2 ticked, stage 3 not yet committed).
+    OLD_TS="$(hours_ago 5)"
+
+    # Create work branch with stages 1 and 2 at OLD_TS
+    setup_work_branch
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty \
+        -m "$(printf "Stage 1\n\nEpic-Stage: %s/1" "$EPIC_KEY")" -q
+    GIT_COMMITTER_DATE="$OLD_TS" GIT_AUTHOR_DATE="$OLD_TS" \
+        git -C "$INIT" -c user.email="t@t.com" -c user.name="T" \
+        commit --allow-empty \
+        -m "$(printf "Stage 2\n\nEpic-Stage: %s/2" "$EPIC_KEY")" -q
+    git -C "$INIT" push origin "$WORK_BRANCH" -q 2>/dev/null
+
+    # Advance feature branch to include stages 1 and 2 (already published)
+    git -C "$INIT" checkout "$FEATURE_BRANCH" -q 2>/dev/null
+    git -C "$INIT" merge --ff-only "$WORK_BRANCH" -q 2>/dev/null
+    git -C "$INIT" push origin "$FEATURE_BRANCH" -q 2>/dev/null
+    git -C "$INIT" checkout main -q 2>/dev/null
+
+    # first-unchecked is 3 (stages 1 and 2 already published)
+    export FIRST_UNCHECKED=3
+    export CHECKLIST_COUNT=3
+
+    cat > "$GH_STATE" <<EOF
+{
+  "myrepo": {
+    "issues": {
+      "42": {
+        "title": "Test Epic",
+        "labels": ["stage-in-progress", "state:implementing"],
+        "state": "open",
+        "comments": [
+          {
+            "id": 1,
+            "body": "<!-- minordomo-worker-session: {\"epic_key\": \"$EPIC_KEY\", \"branch\": \"$WORK_BRANCH\", \"start_stage\": 1, \"session_url\": \"https://claude.ai/code/sess-abc\", \"status\": \"started\"} -->",
+            "user": {"login": "jenkins-flipperkid[bot]"},
+            "created_at": "$OLD_TS"
+          }
+        ],
+        "timeline": [
+          {"event": "labeled", "label": {"name": "stage-in-progress"}, "created_at": "$OLD_TS"}
+        ]
+      }
+    },
+    "labels": [],
+    "pulls": []
+  }
+}
+EOF
+
+    run_script_with_stalled_args
+    [ "$status" -eq 0 ]
+
+    # Claim released so a new session starts at stage 3
+    grep -q "release myrepo 42" "$CLAIM_CALLS"
+    # A comment was posted mentioning stage 3
+    gh_state '.myrepo.issues["42"].comments[-1].body' | grep -q "stage 3"
+}

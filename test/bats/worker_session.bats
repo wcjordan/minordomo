@@ -236,3 +236,126 @@ json.dump(s, sys.stdout)
     run python3 "$SCRIPT" owns-claim minordomo 99
     [ "$status" -eq 0 ]
 }
+
+# ---------------------------------------------------------------------------
+# needs_input_timeline: label set vs not set, events
+# ---------------------------------------------------------------------------
+
+needs_input_state() {
+    # Helper: build GH state with needs-input label and/or timeline events
+    local labels="$1"     # JSON array string, e.g. '["stage-in-progress","needs-input"]'
+    local timeline="$2"   # JSON array string of events
+    python3 -c "
+import json, sys
+s = {
+  'minordomo': {
+    'issues': {
+      '99': {
+        'title': 'T',
+        'labels': $labels,
+        'comments': [],
+        'timeline': $timeline
+      }
+    }
+  }
+}
+json.dump(s, sys.stdout)
+" > "$GH_STATE"
+}
+
+@test "needs_input_timeline: needs-input set returns is_set=True" {
+    needs_input_state \
+        '["stage-in-progress","needs-input"]' \
+        '[{"event":"labeled","label":{"name":"needs-input"},"created_at":"2024-01-01T10:00:00Z"}]'
+
+    run python3 -c "
+import sys; sys.path.insert(0, '$(cd "$BATS_TEST_DIRNAME/../.." && pwd)/shared')
+import worker_session
+is_set, added, removed = worker_session.needs_input_timeline('minordomo', 99)
+print('is_set:', is_set)
+print('added:', added)
+print('removed:', removed)
+"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"is_set: True"* ]]
+    [[ "$output" == *"added: 2024-01-01T10:00:00Z"* ]]
+    [[ "$output" == *"removed: None"* ]]
+}
+
+@test "needs_input_timeline: needs-input removed returns is_set=False, last times" {
+    needs_input_state \
+        '["stage-in-progress"]' \
+        '[{"event":"labeled","label":{"name":"needs-input"},"created_at":"2024-01-01T10:00:00Z"},
+          {"event":"unlabeled","label":{"name":"needs-input"},"created_at":"2024-01-01T11:00:00Z"}]'
+
+    run python3 -c "
+import sys; sys.path.insert(0, '$(cd "$BATS_TEST_DIRNAME/../.." && pwd)/shared')
+import worker_session
+is_set, added, removed = worker_session.needs_input_timeline('minordomo', 99)
+print('is_set:', is_set)
+print('added:', added)
+print('removed:', removed)
+"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"is_set: False"* ]]
+    [[ "$output" == *"added: 2024-01-01T10:00:00Z"* ]]
+    [[ "$output" == *"removed: 2024-01-01T11:00:00Z"* ]]
+}
+
+@test "needs_input_timeline: GH failure raises RuntimeError" {
+    export GH_FAIL="issues/99/labels"
+    run python3 -c "
+import sys; sys.path.insert(0, '$(cd "$BATS_TEST_DIRNAME/../.." && pwd)/shared')
+import worker_session
+try:
+    worker_session.needs_input_timeline('minordomo', 99)
+    sys.exit(0)
+except RuntimeError:
+    sys.exit(2)
+"
+    [ "$status" -eq 2 ]
+}
+
+# ---------------------------------------------------------------------------
+# all_session_records: includes failed records
+# ---------------------------------------------------------------------------
+
+@test "all_session_records: returns both failed and started records sorted by time" {
+    python3 -c "
+import json, sys
+s = {
+  'minordomo': {
+    'issues': {
+      '99': {
+        'title': 'T',
+        'labels': ['stage-in-progress'],
+        'comments': [
+          {'id': 1,
+           'body': '<!-- minordomo-worker-session: {\"epic_key\":\"minordomo-test-99\",\"branch\":\"b1\",\"start_stage\":1,\"session_url\":\"\",\"status\":\"failed\"} -->',
+           'user': {'login': 'jenkins-flipperkid[bot]'}, 'created_at': '2024-01-01T09:00:00Z'},
+          {'id': 2,
+           'body': '<!-- minordomo-worker-session: {\"epic_key\":\"minordomo-test-99\",\"branch\":\"b2\",\"start_stage\":1,\"session_url\":\"\",\"status\":\"started\"} -->',
+           'user': {'login': 'jenkins-flipperkid[bot]'}, 'created_at': '2024-01-01T10:00:00Z'}
+        ],
+        'timeline': [],
+        'state': 'open'
+      }
+    }
+  }
+}
+json.dump(s, sys.stdout)
+" > "$GH_STATE"
+
+    run python3 -c "
+import sys; sys.path.insert(0, '$(cd "$BATS_TEST_DIRNAME/../.." && pwd)/shared')
+import worker_session
+recs = worker_session.all_session_records('minordomo', 99)
+print('count:', len(recs))
+print('first_status:', recs[0]['status'])
+print('second_status:', recs[1]['status'])
+"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"count: 2"* ]]
+    [[ "$output" == *"first_status: failed"* ]]
+    [[ "$output" == *"second_status: started"* ]]
+}
