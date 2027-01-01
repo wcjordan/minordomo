@@ -131,7 +131,7 @@ print('yes' if age > 12 else 'no')
             # pushed_exit=1: stage not yet published, fall through to release
         fi
 
-        local_comment_body="Sweep job released the \`stage-in-progress\` claim on this issue at \`${utc_ts}\`. The stage had been claimed for more than 12 hours — likely due to a Jenkins container crash. ${next_step}"
+        local_comment_body="Sweep job released the \`stage-in-progress\` claim on this issue at \`${utc_ts}\`. The stage had been claimed for more than 12 hours — likely because the worker failed or its job stopped. ${next_step}"
         gh issue comment "$issue_number" \
             --repo "wcjordan/${repo}" \
             --body "$local_comment_body" 2>/dev/null || {

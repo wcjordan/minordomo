@@ -244,6 +244,12 @@ def issue_body(
         lines.append(msg_text)
         lines.append("```")
         lines.append("")
+    elif kind == 'failed':
+        lines.append(
+            "These runs left no run log, so they may have different causes. "
+            "The cause is only in the Jenkins console output."
+        )
+        lines.append("")
 
     # --- When and how often ---
     sorted_runs = sorted(runs, key=lambda r: r.get('start_time', ''))

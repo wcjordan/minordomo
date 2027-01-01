@@ -39,6 +39,9 @@ REQUIRED_PHRASES: dict[str, list[str]] = {
         "WORK_BRANCH",
         "needs-input",
     ],
+    "minordomo-librarian/system-prompt.md": [
+        "--field draft=false",
+    ],
 }
 
 

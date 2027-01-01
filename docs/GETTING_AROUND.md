@@ -101,7 +101,10 @@ minordomo/
 │   ├── pipeline-helpers.sh — Shell functions for agent prompts
 │   ├── apply-needs-input.sh — Pauses an epic with a question for a human
 │   ├── worker-error-exit.sh — Worker error exit: label, comment, release the claim
+│   ├── handle-worker-exit.py — Handles a failed claude exit: saves partial work, posts a comment, conditionally releases the claim
+│   ├── write-job-error.sh  — Appends a structured run-log error for setup and job-level failures
 │   ├── write-worker-exit-error.sh — Appends a structured run-log error when claude exits non-zero
+│   ├── collect-stage-reports.sh — Joins job-error and per-stage reports; fires Discord notifications
 │   ├── check-run-errors.py — Fails the build if an agent's run log reports errors
 │   ├── report-token-usage.py — Summarizes token usage and cost in the build log
 │   ├── notify-failure.py   — Sends SES failure email; always exits 0 (notification failure must not break builds)
@@ -112,7 +115,7 @@ minordomo/
 │   ├── bats/               — Bats unit tests for shared shell scripts
 │   ├── fixtures/           — Test fixture data
 │   ├── run-all.sh          — Test runner (invoked by `make test`)
-│   ├── install-deps.sh     — Installs shellcheck/bats via brew or apt-get when missing
+│   ├── install-deps.sh     — Installs shellcheck/bats/jq via brew or apt-get when missing
 │   ├── dry-run.sh          — Smoke test of the setup scripts, without external accounts
 │   ├── shellcheck.sh       — Shellcheck linter
 │   └── validate-prompts.py — System prompt validation script

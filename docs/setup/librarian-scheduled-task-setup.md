@@ -34,7 +34,7 @@ You are the Documentation Librarian for minordomo. Read and follow the instructi
 
 After creating the scheduled task, trigger a manual run from the Claude Code interface. The librarian should either:
 
-- Open a PR with documentation changes (branch named `librarian/YYYY-MM-DD`, PR title `docs: automated documentation update YYYY-MM-DD`)
+- Open a PR ready for review (not a draft) with documentation changes (branch named `librarian/YYYY-MM-DD`, PR title `docs: automated documentation update YYYY-MM-DD`)
 - Or emit `Librarian run complete. Status: success. Changes made: no. PR: none.` if no changes were needed
 
 Check the run output confirms one of these two outcomes. If a PR was opened, review it to confirm the changes are sensible before merging.
