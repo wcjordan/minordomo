@@ -52,6 +52,10 @@ pipeline {
                 CLAUDE_ROUTINE_TOKEN_GCP_SETUP       = credentials('CLAUDE_ROUTINE_TOKEN_GCP_SETUP')
                 CLAUDE_ROUTINE_FIRE_URL_NUMBER_QUEST = credentials('CLAUDE_ROUTINE_FIRE_URL_NUMBER_QUEST')
                 CLAUDE_ROUTINE_TOKEN_NUMBER_QUEST    = credentials('CLAUDE_ROUTINE_TOKEN_NUMBER_QUEST')
+                // Prereq: create these Jenkins "Secret text" credentials, one pair per repo with `worker: claude`.
+                // See docs/setup/claude-cloud-worker-setup.md.
+                CLAUDE_ROUTINE_WORKER_FIRE_URL_MINORDOMO = credentials('CLAUDE_ROUTINE_WORKER_FIRE_URL_MINORDOMO')
+                CLAUDE_ROUTINE_WORKER_TOKEN_MINORDOMO    = credentials('CLAUDE_ROUTINE_WORKER_TOKEN_MINORDOMO')
             }
             options {
                 timeout(time: 60, unit: 'MINUTES')
