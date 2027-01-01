@@ -40,12 +40,18 @@ EOF
         echo '{"allBuilds":[]}' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
     done
 
-    # Fake jenkins-get.sh: looks up responses by path (/ replaced with _)
+    # Fake jenkins-get.sh: looks up responses by path (/ replaced with _), and
+    # applies the {start,end} range of a build list request as Jenkins does
     cat > "$TMP_DIR/jenkins-get.sh" << FAKE
 #!/usr/bin/env bash
 path="\$1"
 key="\${path//\//_}"
 response_file="${TMP_DIR}/responses/\${key}"
+if [[ "\${2:-}" =~ ^allBuilds.*\{([0-9]+),([0-9]+)\}\$ ]]; then
+    echo "\$path \${BASH_REMATCH[1]},\${BASH_REMATCH[2]}" >> "${TMP_DIR}/list_requests"
+    jq ".allBuilds |= .[\${BASH_REMATCH[1]}:\${BASH_REMATCH[2]}]" "\$response_file"
+    exit
+fi
 if [[ -f "\$response_file" ]]; then
     cat "\$response_file"
     exit 0
@@ -606,4 +612,44 @@ lf = d['last_finished']
 for job in ['majordomo', 'minordomo-steps', 'minordomo-sweep']:
     assert job in lf, f'missing {job} in last_finished: {lf}'
 "
+}
+
+# ---------------------------------------------------------------------------
+# Build list paging
+# ---------------------------------------------------------------------------
+
+# Write a list of <count> successful builds, newest first, spaced <minutes> apart,
+# with the build at <failed_index> failed.
+set_many_builds() {
+    local job="$1" count="$2" minutes="$3" failed_index="$4"
+    jq -n --argjson n "$count" --argjson m "$minutes" --argjson f "$failed_index" \
+        --arg now "$NOW" '{allBuilds: [range($n) | {
+            number: (1000 - .),
+            url: "https://j/\(1000 - .)/",
+            result: (if . == $f then "FAILURE" else "SUCCESS" end),
+            timestamp: ((($now | fromdate) - (. + 1) * $m * 60) * 1000),
+            building: false
+        }]}' > "$TMP_DIR/responses/job_${job}_job_main_api_json"
+}
+
+@test "failed-runs: finds failures beyond the first page of builds" {
+    set_many_builds "majordomo" 400 30 120
+    set_build_detail "majordomo" "880" "$(make_run_log "ingest_issues" "config_load_failed")"
+
+    run python3 "$SCRIPT" --now "$NOW"
+    [ "$status" -eq 0 ]
+    [ "$(problems_json "$output" | jq -c '[.[].runs[].number]')" = "[880]" ]
+}
+
+@test "failed-runs: lists builds in small pages and stops once past the window" {
+    # 4-hourly builds: 7 days is 42 builds, so the first page covers the window
+    set_many_builds "minordomo-sweep" 400 240 399
+    # Half-hourly builds: 7 days is 336 builds, so the seventh page passes the cutoff
+    set_many_builds "majordomo" 1000 30 999
+
+    run python3 "$SCRIPT" --now "$NOW"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^job/minordomo-sweep/' "$TMP_DIR/list_requests")" -eq 1 ]
+    [ "$(grep -c '^job/majordomo/' "$TMP_DIR/list_requests")" -eq 7 ]
+    grep -q '^job/majordomo/job/main/api/json 300,350$' "$TMP_DIR/list_requests"
 }
