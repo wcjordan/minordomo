@@ -3,5 +3,5 @@
 # Prereq: shellcheck (brew install shellcheck)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-shellcheck shared/*.sh
+shellcheck shared/*.sh test/install-deps.sh
 echo "shellcheck: OK"
