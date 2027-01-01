@@ -83,6 +83,8 @@ minordomo/
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
+│   ├── ensure-feature-branch.sh — Creates feature/<epic_key> from the base branch if it doesn't exist yet
+│   ├── delete-epic-branches.sh — Deletes feature/<epic_key> and all claude/<epic_key>-* branches when an epic closes
 │   ├── complete-stage.sh   — GitHub bookkeeping after a stage's commit is on the branch: PR, tick, label transition
 │   ├── publish-stage.sh    — Publishes a finished stage: one commit, the epic PR, checklist tick
 │   ├── publish-cloud-stages.py — Publishes finished stages from a cloud worker's work branch to the feature branch

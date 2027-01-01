@@ -92,6 +92,18 @@ with open("$PUBLISH_CLOUD_CALLS", "a") as f:
 sys.exit(0)
 EOF
 
+    # Default mock: ensure-feature-branch.sh succeeds
+    cat > "$MOCKS/ensure-feature-branch.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+
+    # Default mock: delete-epic-branches.sh succeeds
+    cat > "$MOCKS/delete-epic-branches.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+
     chmod +x "$MOCKS"/*
 
     # Required env vars for scripts that check them
@@ -699,6 +711,32 @@ EOF
     [ "$status" -eq 0 ]
     [ ! -s "$TRIGGER_LOG" ]
     [[ "$(get_step_field eval_planning_tasks message)" == *"no eligible"* ]]
+}
+
+@test "ensure-feature-branch failure: labels unchanged, no planner launched, run exits 1" {
+    echo '{"chalk":{"issues":{
+        "7":{"title":"Feature B","labels":["state:planning","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[]}}' > "$GH_STATE"
+
+    cat > "$MOCKS/ensure-feature-branch.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "Error: could not create branch" >&2
+exit 1
+EOF
+    chmod +x "$MOCKS/ensure-feature-branch.sh"
+
+    TRIGGER_LOG="$BATS_TEST_TMPDIR/trigger-calls.txt"
+    touch "$TRIGGER_LOG"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_field status)" == "failure" ]]
+    # No trigger called
+    [ ! -s "$TRIGGER_LOG" ]
+    # Labels unchanged — still state:planning, no state:plan-awaiting-review
+    LABELS=$(gh_state '.chalk.issues["7"].labels | join(",")')
+    [[ "$LABELS" == *"state:planning"* ]]
+    [[ "$LABELS" != *"state:plan-awaiting-review"* ]]
 }
 
 # ---------------------------------------------------------------------------
@@ -1394,6 +1432,63 @@ EOF
     # Label should be removed
     LABELS=$(gh_state '.chalk.issues["20"].labels | join(",")')
     [[ "$LABELS" != *"state:awaiting-final-review"* ]]
+}
+
+@test "close_completed_epics: delete-epic-branches called with repo and epic_key" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "20":{"title":"Done Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":1,"url":"https://github.com/wcjordan/chalk/pull/1","state":"MERGED","merged":true,
+         "isDraft":false,"head":"feature/chalk-done_epic-20","base":"main","title":"Done"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-done_epic-20"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    DELETE_LOG="$BATS_TEST_TMPDIR/delete-calls.txt"
+    touch "$DELETE_LOG"
+    cat > "$MOCKS/delete-epic-branches.sh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$DELETE_LOG"
+exit 0
+EOF
+    chmod +x "$MOCKS/delete-epic-branches.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "1" ]]
+    grep -q "chalk chalk-done_epic-20" "$DELETE_LOG"
+}
+
+@test "close_completed_epics: delete-epic-branches failure is a warning, not an error" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "20":{"title":"Done Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
+    },"labels":[],"pulls":[
+        {"number":1,"url":"https://github.com/wcjordan/chalk/pull/1","state":"MERGED","merged":true,
+         "isDraft":false,"head":"feature/chalk-done_epic-20","base":"main","title":"Done"}
+    ]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-done_epic-20"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    cat > "$MOCKS/delete-epic-branches.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "delete failed" >&2
+exit 1
+EOF
+    chmod +x "$MOCKS/delete-epic-branches.sh"
+
+    run_majordomo
+    # Run still succeeds — delete failure is best-effort
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "1" ]]
+    [[ "$(get_field status)" == "success" ]]
 }
 
 @test "close_completed_epics: open PR leaves epic alone" {

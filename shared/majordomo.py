@@ -437,6 +437,24 @@ def step_eval_planning_tasks(config: dict, dry_run: bool,
         }
         return entry, errors, False
 
+    # Ensure feature branch exists before touching labels
+    base_branch = config.get("base_branch", "main")
+    feature_branch = f"feature/{epic_key}"
+    rc_fb, stdout_fb, stderr_fb, timed_out_fb = run_check(
+        [_find_script("ensure-feature-branch.sh"), repo, base_branch, epic_key],
+        dry_run=False, timeout=60)
+    if rc_fb != 0 or timed_out_fb:
+        msg = (f"ensure-feature-branch.sh {'timed out' if timed_out_fb else f'exited {rc_fb}'}: "
+               f"{stderr_fb.strip()[-300:]}")
+        errors.append(_make_error("eval_planning_tasks", "ensure_feature_branch_failed", msg,
+                                  "retried on the next run", repo=repo, issue=number))
+        entry = {
+            "step": "eval_planning_tasks",
+            "status": "error",
+            "planning_agent_launched": False,
+        }
+        return entry, errors, False
+
     # Move labels before triggering
     try:
         run_script([_find_script("gh-state-label.sh"), "set", repo, str(number),
@@ -454,7 +472,6 @@ def step_eval_planning_tasks(config: dict, dry_run: bool,
         return entry, errors, False
 
     # Trigger planning agent
-    feature_branch = f"feature/{epic_key}"
     cmd_trigger = [_find_script("claude-trigger.sh"), repo, epic_key,
                    feature_branch, str(number)]
     rc, stdout, stderr, timed_out = run_check(cmd_trigger, dry_run=False, timeout=120)
@@ -965,6 +982,14 @@ def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]
                                           "retried on the next run", repo=repo, issue=number))
                 epics_skipped += 1
                 continue
+
+            # Delete feature and work branches (best-effort: failures are warnings only)
+            rc_del, _, stderr_del, _ = run_check(
+                [_find_script("delete-epic-branches.sh"), repo, epic_key],
+                dry_run=False, timeout=60)
+            if rc_del != 0:
+                print(f"Warning: delete-epic-branches.sh exited {rc_del} for {epic_key}: "
+                      f"{stderr_del.strip()[-200:]}", file=sys.stderr)
 
             epics_closed += 1
             print(f"Closed {repo}#{number} ({epic_key})")
