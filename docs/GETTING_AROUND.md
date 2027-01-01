@@ -21,7 +21,7 @@ minordomo/
 ├── minordomo-librarian/
 │   └── system-prompt.md    — Librarian agent instructions (runs as a weekly Claude Code scheduled task)
 ├── minordomo-sweep/
-│   └── Jenkinsfile         — Stale task sweep job (cron: every 4 hours, 15 min timeout)
+│   └── Jenkinsfile         — Sweep job: releases stale claims and files failure issues (cron: every 4 hours on main, 15 min timeout)
 ├── minordomo-container-builder/
 │   ├── Dockerfile          — Container image for all agent jobs
 │   ├── Jenkinsfile         — Builds and pushes the image to GAR (weekly cron)
@@ -69,7 +69,8 @@ minordomo/
 │   ├── resolve-epic-key.sh — Prints an issue's epic key; reuses an existing key if there is one
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
 │   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; called by majordomo.py
-│   ├── sweep-stale-tasks.sh — Releases stale stage claims; run by minordomo-sweep
+│   ├── sweep-stale-tasks.sh — Releases stale stage claims; called by run-sweep.sh
+│   ├── run-sweep.sh        — Sweep entry point: runs sweep-stale-tasks.sh then file-failure-issues.py; dry-run on non-base branches
 │   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
 │   ├── failed-runs.py      — Reads failed Jenkins builds and classifies them into problems
 │   ├── failure_report.py   — Pure-function module: redaction, issue title/body/runs-comment generation for pipeline-failure issues
@@ -146,7 +147,7 @@ The pipeline is fully operational. Key capabilities:
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when Majordomo marks an epic's PR ready for review, or when an agent in a Jenkins job needs input; `discord-webhook-url` Jenkins credential required |
 | Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |
-| Stale task sweep | Every 4 hours, releases stage claims more than 12 hours old, left behind by Jenkins crashes |
+| Stale task sweep | Every 4 hours (main only): releases stale stage claims, then files GitHub issues for recurring pipeline failures |
 | Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 
 See [`docs/agent-workflow-spec.md`](agent-workflow-spec.md) for the full capability descriptions and Majordomo run sequence. See [`docs/FUTURE_WORK.md`](FUTURE_WORK.md) for planned capabilities not yet implemented.

@@ -147,6 +147,8 @@ When adding `sh` steps that call scripts with relative paths, verify which CWD t
 
 **Finalizer dry run:** `python3 shared/run-finalizer.py --dry-run <repo> <base_branch> <epic_key> <issue_number>` runs Claude with a step limit and prints the generated PR title, body, and any doc changes without pushing anything. Use this to test `majordomo/finalize-prompt.md` changes.
 
+**Sweep dry run:** `shared/run-sweep.sh` on any branch other than the base branch skips stale-claim release and passes `--dry-run` to `file-failure-issues.py`, printing what would be done without writing to GitHub. Run `python3 shared/file-failure-issues.py --dry-run` directly to test filing logic locally.
+
 **Adding writes to scripts Majordomo calls:** Any script that Majordomo reads through (e.g. `gh-state-label.sh`, `ensure-gh-labels.sh`) must check `MAJORDOMO_DRY_RUN=1` and skip writes when it is set. The dry run relies on this to preview actions without side effects.
 
 ---
