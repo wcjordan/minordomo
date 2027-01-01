@@ -271,7 +271,7 @@ def _publish(clone_dir, repo, base_branch, epic_key, issue_number,
     for commit_hash, stage_num in stages_to_publish:
         ff = git(["merge", "--ff-only", commit_hash], cwd=clone_dir)
         if ff.returncode != 0:
-            cp = git(["cherry-pick", commit_hash], cwd=clone_dir)
+            cp = git(["cherry-pick", commit_hash], cwd=clone_dir, env=git_env)
             if cp.returncode != 0:
                 git(["cherry-pick", "--abort"], cwd=clone_dir)
                 msg = (
