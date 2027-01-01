@@ -25,7 +25,10 @@ import yaml
 SHARED = Path(__file__).resolve().parent
 JOBS = ['majordomo', 'minordomo-steps', 'minordomo-sweep']
 
-BUILD_LIST_TREE = 'allBuilds[number,url,result,timestamp,duration,building]{0,500}'
+BUILD_LIST_FIELDS = 'allBuilds[number,url,result,timestamp,duration,building]'
+# Jenkins loads each listed build from disk, so one large request can time out.
+BUILD_PAGE_SIZE = 50
+MAX_BUILDS = 500
 BUILD_DETAIL_TREE = 'description,actions[_class,parameters[name,value],causes[_class]]'
 
 _config_override = os.environ.get('FAILED_RUNS_CONFIG_PATH', '')
@@ -88,6 +91,22 @@ def _jenkins_get(path: str, tree: str = None) -> dict:
     return json.loads(result.stdout)
 
 
+def _list_builds(job: str, base_branch: str, cutoff: datetime) -> list:
+    """Return the job's builds, newest first, paging back until one predates cutoff."""
+    path = f"job/{job}/job/{base_branch}/api/json"
+    cutoff_ms = cutoff.timestamp() * 1000
+    builds = {}
+    for start in range(0, MAX_BUILDS, BUILD_PAGE_SIZE):
+        tree = f"{BUILD_LIST_FIELDS}{{{start},{start + BUILD_PAGE_SIZE}}}"
+        page = _jenkins_get(path, tree).get('allBuilds', [])
+        # A build that starts between requests shifts the pages, repeating some builds
+        for build in page:
+            builds.setdefault(build['number'], build)
+        if len(page) < BUILD_PAGE_SIZE or page[-1].get('timestamp', 0) < cutoff_ms:
+            break
+    return list(builds.values())
+
+
 def _get_wfapi_stage(job: str, base_branch: str, build_number: int) -> str:
     """Return the name of the failed Jenkins stage, or 'none'/'unknown'."""
     path = f"job/{job}/job/{base_branch}/{build_number}/wfapi/describe"
@@ -132,9 +151,9 @@ def _extract_epic_key_param(actions: list) -> str | None:
 def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
                  repos: list) -> tuple:
     """Process one Jenkins job. Returns (problems_dict, last_finished_iso, error_or_None)."""
-    list_path = f"job/{job}/job/{base_branch}/api/json"
+    cutoff = now - timedelta(days=window_days)
     try:
-        list_data = _jenkins_get(list_path, BUILD_LIST_TREE)
+        builds = _list_builds(job, base_branch, cutoff)
     except Exception as e:
         return {}, None, {
             'step': 'read_jenkins',
@@ -142,9 +161,6 @@ def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
             'message': f"could not list builds for {job}: {e}",
             'job': job,
         }
-
-    builds = list_data.get('allBuilds', [])
-    cutoff = now - timedelta(days=window_days)
 
     last_finished_dt = None
     candidate_builds = []
