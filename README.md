@@ -118,7 +118,7 @@ usage:                   # skip runs at or above this weekly Claude usage (share
   weekly_threshold_pct: 85
 
 failure_issues:          # sweep job: when to file issues for recurring failures
-  window_days: 7         # how far back to look for failed runs
+  window_days: 1         # how far back to look for failed runs
   min_runs: 2            # minimum runs before filing an issue (1 if retried: false)
   max_new_per_sweep: 3   # max new issues created per sweep run
   max_open: 10           # hold back if this many pipeline-failure issues are already open

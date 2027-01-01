@@ -22,7 +22,7 @@ schedule:
 
 # Stage 3: Pipeline failure issue filing
 failure_issues:
-  window_days: 7
+  window_days: 1
   min_runs: 2
   max_new_per_sweep: 3
   max_open: 10
