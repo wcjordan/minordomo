@@ -61,6 +61,12 @@ pipeline {
                 always {
                     container('majordomo') {
                         script {
+                            if (currentBuild.currentResult == 'FAILURE') {
+                                def logExists = sh(script: 'test -s /tmp/sweep-run.log && echo yes || echo no', returnStdout: true).trim()
+                                if (logExists == 'no') {
+                                    sh 'shared/write-job-error.sh /tmp/sweep-run.log setup job_failed /dev/null'
+                                }
+                            }
                             def runLog = sh(script: 'cat /tmp/sweep-run.log 2>/dev/null || true', returnStdout: true).trim()
                             if (runLog) {
                                 currentBuild.description = runLog

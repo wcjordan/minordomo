@@ -579,6 +579,70 @@ print(json.dumps(runs))
     [[ "$output" != *"[#1]"* ]] || [[ "$output" != *"[#5]"* ]]
 }
 
+@test "failure-report runs-comment: new run after window preserves older runs in history" {
+    # First sweep: runs 5 and 10 are in the window
+    local runs1 state1 comment1
+    runs1='[
+        {"number": 5, "url": "https://j/5/", "start_time": "2026-01-05T10:00:00Z"},
+        {"number": 10, "url": "https://j/10/", "start_time": "2026-01-07T10:00:00Z"}
+    ]'
+    comment1=$(python3 "$SCRIPT" runs-comment "$runs1" "" "majordomo")
+    state1=$(echo "$comment1" | python3 "$SCRIPT" read-state -)
+
+    # Second sweep: only run 11 is in the window (runs 5 and 10 have aged out)
+    local runs2
+    runs2='[{"number": 11, "url": "https://j/11/", "start_time": "2026-01-08T10:00:00Z"}]'
+
+    run python3 "$SCRIPT" runs-comment "$runs2" "$state1" "majordomo"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Total: 3"* ]]
+    [[ "$output" == *"[#5](https://j/5/)"* ]]
+    [[ "$output" == *"[#10](https://j/10/)"* ]]
+    [[ "$output" == *"[#11](https://j/11/)"* ]]
+}
+
+@test "failure-report runs-comment: old state without total initializes from current window" {
+    # Old-format state has first_run and max_seen but no total/recent
+    local old_state runs
+    old_state='{"first_run": {"number": 3, "url": "https://j/3/", "time": "2026-01-03T10:00:00Z"}, "max_seen": {"majordomo": 5}}'
+    runs='[
+        {"number": 4, "url": "https://j/4/", "start_time": "2026-01-04T10:00:00Z"},
+        {"number": 5, "url": "https://j/5/", "start_time": "2026-01-05T10:00:00Z"}
+    ]'
+
+    run python3 "$SCRIPT" runs-comment "$runs" "$old_state" "majordomo"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Total: 2"* ]]
+    [[ "$output" == *"[#4]"* ]]
+    [[ "$output" == *"[#5]"* ]]
+}
+
+@test "failure-report runs-comment: incremental updates cap recent list at 10" {
+    # First sweep: 10 runs (1-10), fills the recent list
+    local runs1 state1 comment1
+    runs1=$(python3 -c "
+import json
+runs = [{'number': i, 'url': f'https://j/{i}/', 'start_time': f'2026-01-{i:02d}T10:00:00Z'} for i in range(1, 11)]
+print(json.dumps(runs))
+")
+    comment1=$(python3 "$SCRIPT" runs-comment "$runs1" "" "majordomo")
+    state1=$(echo "$comment1" | python3 "$SCRIPT" read-state -)
+
+    # Second sweep: 2 more runs in window; older runs have aged out
+    local runs2
+    runs2='[
+        {"number": 11, "url": "https://j/11/", "start_time": "2026-01-11T10:00:00Z"},
+        {"number": 12, "url": "https://j/12/", "start_time": "2026-01-12T10:00:00Z"}
+    ]'
+
+    run python3 "$SCRIPT" runs-comment "$runs2" "$state1" "majordomo"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Total: 12"* ]]
+    # Run #12 (newest) should be present; run #2 (pushed out by cap) should not
+    [[ "$output" == *"[#12]"* ]]
+    [[ "$output" != *"[#2]"* ]]
+}
+
 # ---------------------------------------------------------------------------
 # read_marker
 # ---------------------------------------------------------------------------

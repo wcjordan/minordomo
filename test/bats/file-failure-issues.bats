@@ -758,3 +758,136 @@ assert log['status'] == 'success', f'expected success, got {log[\"status\"]}'
 assert len(log['errors']) == 0, f'expected no errors: {log[\"errors\"]}'
 "
 }
+
+# ---------------------------------------------------------------------------
+# Structured errors in run log
+# ---------------------------------------------------------------------------
+
+@test "file-failure-issues: errors in run log are dicts with step, kind, message, next" {
+    set_jenkins_errors
+
+    run python3 "$SCRIPT"
+    [ "$status" -eq 1 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.loads(sys.stdin.read())
+for e in log['errors']:
+    assert isinstance(e, dict), f'error is not a dict: {e!r}'
+    for field in ('step', 'kind', 'message', 'next'):
+        assert e.get(field), f'error missing {field!r}: {e}'
+"
+}
+
+@test "file-failure-issues: jenkins_unreachable error is passed through with step and kind" {
+    set_jenkins_errors
+
+    run python3 "$SCRIPT"
+    [ "$status" -eq 1 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.loads(sys.stdin.read())
+errs = [e for e in log['errors'] if isinstance(e, dict) and e.get('kind') == 'jenkins_unreachable']
+assert errs, f'no jenkins_unreachable error: {log[\"errors\"]}'
+assert errs[0]['step'] == 'read_jenkins', f'wrong step: {errs[0]}'
+"
+}
+
+# ---------------------------------------------------------------------------
+# Round-trip: file-failure-issues.py log is readable by failed-runs.py
+# ---------------------------------------------------------------------------
+
+@test "round-trip: sweep run log from file-failure-issues.py classifies as jenkins_unreachable" {
+    # 1. Generate a real sweep run log with a jenkins_unreachable error
+    set_jenkins_errors
+    local sweep_log
+    sweep_log=$(python3 "$SCRIPT" || true)
+
+    # Verify the log has a jenkins_unreachable error dict
+    echo "$sweep_log" | python3 -c "
+import json, sys
+log = json.loads(sys.stdin.read())
+errs = [e for e in log['errors'] if isinstance(e, dict) and e.get('kind') == 'jenkins_unreachable']
+assert errs, f'no jenkins_unreachable error in log: {log}'
+"
+
+    # 2. Feed the log as a build description for two minordomo-sweep FAILURE builds
+    local FR_TMP
+    FR_TMP=$(mktemp -d)
+
+    cat > "$FR_TMP/config.yaml" << 'EOF'
+projects:
+  - repo: minordomo
+base_branch: main
+failure_issues:
+  window_days: 1
+  min_runs: 2
+  max_new_per_sweep: 3
+  max_open: 10
+EOF
+
+    mkdir -p "$FR_TMP/responses"
+
+    cat > "$FR_TMP/jenkins-get.sh" << FAKE
+#!/usr/bin/env bash
+path="\$1"
+key="\${path//\//_}"
+response_file="${FR_TMP}/responses/\${key}"
+if [[ -f "\$response_file" ]]; then
+    cat "\$response_file"
+    exit 0
+fi
+echo "HTTP 404: not found" >&2
+exit 1
+FAKE
+    chmod +x "$FR_TMP/jenkins-get.sh"
+
+    # No builds for majordomo and minordomo-steps
+    for job in majordomo minordomo-steps; do
+        printf '{"lastBuild":null}\n' > "$FR_TMP/responses/job_${job}_job_main_api_json"
+    done
+
+    # Two minordomo-sweep FAILURE builds with the sweep log as description
+    printf '{"lastBuild":{"number":2}}\n' > "$FR_TMP/responses/job_minordomo-sweep_job_main_api_json"
+    local sweep_log_file="$FR_TMP/sweep_log.txt"
+    printf '%s' "$sweep_log" > "$sweep_log_file"
+    for num in 1 2; do
+        python3 -c "
+import json
+with open('${sweep_log_file}') as f:
+    desc = f.read()
+print(json.dumps({
+    'number': ${num},
+    'url': 'https://j/${num}/',
+    'result': 'FAILURE',
+    'timestamp': 1768024800000,
+    'building': False,
+    'description': desc,
+    'actions': [],
+}))
+" > "$FR_TMP/responses/job_minordomo-sweep_job_main_${num}_api_json"
+    done
+
+    # 3. Run the real failed-runs.py with those builds
+    local fr_output
+    fr_output=$(
+        FAILED_RUNS_CONFIG_PATH="$FR_TMP/config.yaml" \
+        BASE_BRANCH="main" \
+        PATH="$FR_TMP:$REPO_ROOT/shared:$PATH" \
+        python3 "$REPO_ROOT/shared/failed-runs.py" --now "2026-01-10T12:00:00Z"
+    ) || true
+
+    rm -rf "$FR_TMP"
+
+    # 4. Assert classification: minordomo-sweep/read_jenkins/jenkins_unreachable with message
+    echo "$fr_output" | python3 -c "
+import json, sys
+data = json.loads(sys.stdin.read())
+probs = data['problems']
+target = next((p for p in probs if 'minordomo-sweep' in p['key'] and 'jenkins_unreachable' in p['key']), None)
+assert target, f'no minordomo-sweep/jenkins_unreachable problem; problems={[p[\"key\"] for p in probs]}'
+assert target['step'] == 'read_jenkins', f'step={target[\"step\"]}'
+assert target['kind'] == 'jenkins_unreachable', f'kind={target[\"kind\"]}'
+run_msgs = [r.get('message') for r in target['runs']]
+assert any(run_msgs), f'no message in runs: {target[\"runs\"]}'
+"
+}
