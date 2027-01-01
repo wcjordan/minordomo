@@ -12,22 +12,13 @@ The issue covers two separate problems.
 
 Likely fix: emit `{step, kind, message, next}` dicts for every error, as `majordomo.py` `_make_error` does, and record the other scripts' failures in the same log. Existing tests in `test/bats/file-failure-issues.bats` and `run-sweep.bats` cover the current format.
 
-## 2. Why the sweeps fail (not confirmed)
+## 2. Why the sweeps fail (timeout confirmed for 1295)
 
-| Run | Start (UTC) | Known |
-|---|---|---|
-| 1293 | 04:43 | Could not list builds for `majordomo` and `minordomo-sweep` (from PR #476) |
-| 1294 | 08:43 | Failed after #476 (paged listing) merged at 05:05 |
-| 1295 | 12:43 | Failed, but listed `minordomo-sweep` builds and wrote to GitHub: it filed #489, updated #474 |
-| 1296 | 16:43 | Updated #489 and the heartbeat; result unknown |
+The console log for 1295 gives the only error: `could not list builds for majordomo: ... curl failed (exit 28)`. That is curl's 30s timeout. It ran commit 9eff54c, which includes #476's paged listing, so 50 builds per request is still too slow. The other jobs listed fine, and the stale sweep, filing and heartbeat all worked. 1293 failed the same way for `majordomo` and `minordomo-sweep`. 1294's log has not been seen.
 
-What the evidence suggests for 1295:
+Likely reason paging didn't help: Jenkins applies a `{start,end}` range with Stapler's `Range.apply`. For a `List` it calls `s.size()` before taking the sublist (read in the published stapler 1.263 source). Jenkins' `RunList` is a `List` that, from memory, counts its size by walking every build. If so, each page loads the job's entire history, whatever the page size. No Jenkinsfile in this repo sets a build discarder, so that history may be long. The server's Stapler version and `RunList` source were not checked, and no request was timed.
 
-- Filing worked and the heartbeat is being written, so those steps are unlikely causes.
-- A stale Majordomo (over 3h) is unlikely: it was changing labels at 12:05.
-- The main remaining candidate is listing `majordomo` builds. It runs every 30 minutes, so a 7-day window is about 336 builds, or 7 pages of 50. `minordomo-sweep` has about 42, so one page. Each request has a 30s curl limit and no retry, and one failed page fails the whole job's listing.
-
-This is inference. The Jenkins host is blocked from cloud sessions, so the run logs could not be read. The run log is in the build description, the console and the failure email. Since #476, curl failures include curl's exit code (28 is a timeout).
+Reading builds one at a time by number avoids the list, so it holds up whether or not this explanation is right.
 
 ## Notes for the plan
 
