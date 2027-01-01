@@ -73,6 +73,7 @@ minordomo/
 │   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
 │   ├── failed-runs.py      — Reads failed Jenkins builds and classifies them into problems
 │   ├── failure_report.py   — Pure-function module: redaction, issue title/body/runs-comment generation for pipeline-failure issues
+│   ├── file-failure-issues.py — Files and updates GitHub issues for recurring pipeline failures; run by the sweep job
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
