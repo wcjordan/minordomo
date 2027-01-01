@@ -300,20 +300,19 @@ for line in open(sys.argv[1]):
 # ---------------------------------------------------------------------------
 
 @test "handle-worker-exit: writes report even when partial push fails" {
-    chmod 000 "$REMOTE"
+    mv "$REMOTE" "$REMOTE.away"
     echo wip > wip.txt
     run python3 "$HANDLE" "$REPORT" "1"
-    chmod 755 "$REMOTE"
     [ "$status" -eq 0 ]
+    [[ "$output" == *"push-partial-work.sh failed"* ]]
     KIND="$(report_kind)"
     [ "$KIND" = "claude_exit_nonzero" ]
 }
 
 @test "handle-worker-exit: comment says work not saved when push fails" {
-    chmod 000 "$REMOTE"
+    mv "$REMOTE" "$REMOTE.away"
     echo wip > wip.txt
     run python3 "$HANDLE" "$REPORT" "1"
-    chmod 755 "$REMOTE"
     [ "$status" -eq 0 ]
     BODY="$(gh_state '.myrepo.issues["7"].comments[0].body')"
     [[ "$BODY" == *"saving failed"* ]]
