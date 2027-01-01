@@ -113,6 +113,31 @@ PYEOF
 # Integration test: failed-runs.py classifies structured errors from each failure path
 # ---------------------------------------------------------------------------
 
+@test "minordomo-steps/Jenkinsfile: calls handle-worker-exit.py on claude failure" {
+    grep -q "handle-worker-exit.py" "$STEPS_JF"
+}
+
+@test "shared/agent-pipeline.Jenkinsfile: calls handle-worker-exit.py --manual on claude failure" {
+    grep -q "handle-worker-exit.py.*--manual\|--manual.*handle-worker-exit.py" "$AGENT_JF"
+}
+
+@test "minordomo-steps/Jenkinsfile: does not pass --manual to handle-worker-exit.py" {
+    python3 - "$STEPS_JF" << 'PYEOF'
+import sys, re
+
+with open(sys.argv[1]) as f:
+    content = f.read()
+
+lines_with_exit = [l for l in content.splitlines() if 'handle-worker-exit.py' in l]
+if not lines_with_exit:
+    sys.exit("handle-worker-exit.py not found in minordomo-steps/Jenkinsfile")
+for line in lines_with_exit:
+    if '--manual' in line:
+        sys.exit(f"--manual found in minordomo-steps/Jenkinsfile handle-worker-exit.py call: {line}")
+print("OK: handle-worker-exit.py called without --manual")
+PYEOF
+}
+
 @test "failed-runs: setup failure classified as setup_workspace/setup_failed" {
     TMP_DIR="$BATS_TEST_TMPDIR"
     mkdir -p "$TMP_DIR/responses"

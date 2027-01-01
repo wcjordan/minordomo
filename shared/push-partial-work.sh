@@ -9,6 +9,12 @@ set -euo pipefail
 
 DESCRIPTION="${1:?Usage: push-partial-work.sh <brief description>}"
 
+LOCK_FILE="$(git rev-parse --git-path index.lock)"
+if [ -f "$LOCK_FILE" ]; then
+    echo "Removing stale index.lock: $LOCK_FILE" >&2
+    rm -f "$LOCK_FILE"
+fi
+
 if [ -n "$(git status --porcelain)" ]; then
     git add -A
     git commit -q -m "[partial] ${DESCRIPTION}" >&2
