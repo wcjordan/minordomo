@@ -82,6 +82,17 @@ print('yes' if age > 12 else 'no')
 " 2>/dev/null) || is_stale="no"
         [ "$is_stale" = "yes" ] || continue
 
+        # Cloud session claims are handled by Majordomo — leave them alone
+        owns_exit=0
+        "${SCRIPT_DIR}/worker_session.py" owns-claim "$repo" "$issue_number" 2>/dev/null || owns_exit=$?
+        if [ "$owns_exit" -eq 0 ]; then
+            continue
+        elif [ "$owns_exit" -eq 2 ]; then
+            echo "ERROR: Could not determine claim owner for ${repo}#${issue_number}; leaving claim for next sweep" >&2
+            continue
+        fi
+        # owns_exit=1: Jenkins claim, proceed with sweep
+
         EPIC_KEY=""
         EPIC_KEY=$("${SCRIPT_DIR}/resolve-epic-key.sh" "$repo" "$issue_number" 2>/dev/null) || {
             echo "WARN: Could not derive epic key for GH issue ${repo}#${issue_number}, skipping" >&2

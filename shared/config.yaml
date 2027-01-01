@@ -30,3 +30,9 @@ failure_issues:
 # Stage 5: Usage limits
 usage:
   weekly_threshold_pct: 85
+
+# Cloud worker sessions (Stage 2+)
+# Each project may also have an optional `worker: jenkins|claude` field.
+worker_sessions:
+  stalled_hours: 3
+  max_attempts: 2

@@ -11,6 +11,8 @@ setup() {
 
     export CLAUDE_ROUTINE_FIRE_URL_MINORDOMO="https://api.example.com/routines/fire"
     export CLAUDE_ROUTINE_TOKEN_MINORDOMO="test-token"
+    export CLAUDE_ROUTINE_WORKER_FIRE_URL_MINORDOMO="https://api.example.com/routines/worker-fire"
+    export CLAUDE_ROUTINE_WORKER_TOKEN_MINORDOMO="worker-token"
 }
 
 teardown() {
@@ -181,4 +183,109 @@ EOF
 
     run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
     [ "$status" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# Worker mode
+# ---------------------------------------------------------------------------
+
+@test "claude-trigger --worker: happy path exits 0 and prints session URL" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+for i in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        echo '{"claude_code_session_url": "https://claude.ai/code/sessions/worker123"}' > "$i"
+    fi
+    prev="$i"
+done
+echo "200"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/claude-trigger.sh" --worker "minordomo" "minordomo-abc" "feature/minordomo-abc" "42" "claude/minordomo-abc-20260101120000" "3"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"https://claude.ai/code/sessions/worker123"* ]]
+}
+
+@test "claude-trigger --worker: sends WORK_BRANCH and START_STAGE in payload and uses worker credentials" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+for i in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        echo '{"claude_code_session_url": "https://claude.ai/code/sessions/worker123"}' > "$i"
+    fi
+    prev="$i"
+done
+echo "200"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/claude-trigger.sh" --worker "minordomo" "minordomo-abc" "feature/minordomo-abc" "42" "claude/minordomo-abc-20260101120000" "3"
+    [ "$status" -eq 0 ]
+    grep -qF 'WORK_BRANCH=claude/minordomo-abc-20260101120000' "$TMP_DIR/curl_args"
+    grep -qF 'START_STAGE=3' "$TMP_DIR/curl_args"
+    grep -q "worker-token" "$TMP_DIR/curl_args"
+    grep -q "worker-fire" "$TMP_DIR/curl_args"
+}
+
+@test "claude-trigger --worker: exits non-zero with descriptive error when WORKER_FIRE_URL is not set" {
+    unset CLAUDE_ROUTINE_WORKER_FIRE_URL_MINORDOMO
+    run "$REPO_ROOT/shared/claude-trigger.sh" --worker "minordomo" "minordomo-abc" "feature/minordomo-abc" "42" "claude/minordomo-abc-20260101120000" "3"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"CLAUDE_ROUTINE_WORKER_FIRE_URL_MINORDOMO"* ]]
+}
+
+@test "claude-trigger --worker: exits non-zero with descriptive error when WORKER_TOKEN is not set" {
+    unset CLAUDE_ROUTINE_WORKER_TOKEN_MINORDOMO
+    run "$REPO_ROOT/shared/claude-trigger.sh" --worker "minordomo" "minordomo-abc" "feature/minordomo-abc" "42" "claude/minordomo-abc-20260101120000" "3"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"CLAUDE_ROUTINE_WORKER_TOKEN_MINORDOMO"* ]]
+}
+
+@test "claude-trigger --worker: uses worker env vars even when planner vars are also set" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+for i in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        echo '{"claude_code_session_url": "https://claude.ai/code/sessions/worker123"}' > "$i"
+    fi
+    prev="$i"
+done
+echo "200"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/claude-trigger.sh" --worker "minordomo" "minordomo-abc" "feature/minordomo-abc" "42" "claude/minordomo-abc-20260101120000" "3"
+    [ "$status" -eq 0 ]
+    # Worker token used, not planner token
+    grep -q "worker-token" "$TMP_DIR/curl_args"
+    ! grep -q " test-token" "$TMP_DIR/curl_args"
+}
+
+@test "claude-trigger (planner): still works unchanged with worker env vars present" {
+    cat > "$TMP_DIR/curl" << 'EOF'
+#!/usr/bin/env bash
+echo "$@" >> "$TMP_DIR/curl_args"
+for i in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        echo '{"claude_code_session_url": "https://claude.ai/code/sessions/planner456"}' > "$i"
+    fi
+    prev="$i"
+done
+echo "200"
+exit 0
+EOF
+    chmod +x "$TMP_DIR/curl"
+
+    run "$REPO_ROOT/shared/claude-trigger.sh" "minordomo" "minordomo-abc" "feature/minordomo-abc" "42"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"https://claude.ai/code/sessions/planner456"* ]]
+    # Planner token used, not worker token
+    grep -q "test-token" "$TMP_DIR/curl_args"
+    ! grep -q "worker-fire" "$TMP_DIR/curl_args"
 }

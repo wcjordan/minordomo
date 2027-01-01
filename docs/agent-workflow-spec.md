@@ -28,11 +28,21 @@ When a plan is approved (spec PR merged), Majordomo runs `shared/create-stage-ch
 
 ### Worker Agent
 
-Workers implement each stage as one or more local commits on the feature branch, updating the spec doc in the same commit if the plan changes. Before the first stage of an epic, `shared/setup-workspace.sh` merges the base branch into the feature branch to avoid drift.
+Workers implement each stage end-to-end. There are two kinds:
+
+**Jenkins workers** (default) run in ephemeral Jenkins containers. They implement each stage as one or more local commits on the feature branch, updating the spec doc in the same commit if the plan changes. Before the first stage of an epic, `shared/setup-workspace.sh` merges the base branch into the feature branch to avoid drift.
+
+**Cloud workers** run as Claude Code cloud sessions. They commit each stage and push it to a work branch (`claude/<epic-key>-<timestamp>`). The session handles all stages in one run, checking before each stage and each push that its branch is still the current one. Before staging begins, Majordomo merges the base branch into the feature branch.
+
+A repo's worker kind is set via the `worker` field in `shared/config.yaml` (`jenkins` or `claude`; default `jenkins`). See [`docs/setup/claude-cloud-worker-setup.md`](setup/claude-cloud-worker-setup.md) for how to enable and operate cloud workers.
 
 ### Stage Publishing
 
-After each worker exits, `shared/publish-stage.sh` folds the worker's commits into one, pushes it to the feature branch, opens the epic's draft PR if there isn't one, and ticks the stage in the checklist. After the last stage it moves the issue to `state:awaiting-final-review`. Stages have no PRs of their own; see the branching model in [`WORKFLOWS.md`](WORKFLOWS.md).
+**Jenkins:** After each worker exits, `shared/publish-stage.sh` folds the worker's commits into one, pushes it to the feature branch, opens the epic's draft PR if there isn't one, and ticks the stage in the checklist. After the last stage it moves the issue to `state:awaiting-final-review`.
+
+**Cloud:** On each Majordomo run, `shared/publish-cloud-stages.py` copies finished stage commits from the cloud worker's work branch to the feature branch, running `shared/complete-stage.sh` for each stage. The cloud worker does not tick checklist items, open PRs, or change labels — Majordomo handles all of that.
+
+Stages have no PRs of their own in either case; see the branching model in [`WORKFLOWS.md`](WORKFLOWS.md).
 
 ### Idle Skip
 
@@ -81,6 +91,7 @@ A Claude Code cloud scheduled task runs weekly (Mondays at 09:07 UTC). It detect
 5. `poll_gh_issues` — ingest new GH issues: apply `pipeline-ingested`, `state:planning` and priority labels
 6. `eval_planning_tasks` — evaluate `state:planning` issues and launch at most one planning agent (subject to the priority guard)
 7. `create_impl_tasks` — create stage checklists for `state:plan-awaiting-review` epics whose plan PRs merged
-8. `launch_worker` — launch a worker for the top ready epic via `shared/gh-list-impl-ready.sh` (skipped if a planner launched)
-9. `check_story_completion` — finalize `state:awaiting-final-review` epics (runs `shared/run-finalizer.py`; skips `needs-input` epics)
-10. `close_completed_epics` — close epics whose feature PRs have merged
+8. `publish_cloud_stages` — copy finished stages from cloud worker branches to feature branches (`shared/publish-cloud-stages.py`)
+9. `launch_worker` — launch a worker for the top ready epic via `shared/gh-list-impl-ready.sh` (skipped if a planner launched)
+10. `check_story_completion` — finalize `state:awaiting-final-review` epics (runs `shared/run-finalizer.py`; skips `needs-input` epics)
+11. `close_completed_epics` — close epics whose feature PRs have merged

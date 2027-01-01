@@ -34,6 +34,11 @@ REQUIRED_PHRASES: dict[str, list[str]] = {
     "minordomo-plan/system-prompt-cloud.md": [
         "-F draft=false",
     ],
+    "minordomo-step/system-prompt-cloud.md": [
+        "Epic-Stage: ",
+        "WORK_BRANCH",
+        "needs-input",
+    ],
     "minordomo-librarian/system-prompt.md": [
         "--field draft=false",
     ],
@@ -83,6 +88,7 @@ def main() -> None:
     # Also validate prompts with non-standard filenames.
     extra_prompts = [
         REPO_ROOT / "minordomo-plan" / "system-prompt-cloud.md",
+        REPO_ROOT / "minordomo-step" / "system-prompt-cloud.md",
         REPO_ROOT / "majordomo" / "finalize-prompt.md",
     ]
     for p in extra_prompts:

@@ -40,18 +40,21 @@ echo '{"tool_input": {"command": "git push origin main"}}' | shared/pre-bash-gua
 
 ## Cloud Session Constraints
 
-The Librarian and the planning agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in four ways:
+The Librarian, the planning agent, and (for repos configured with `worker: claude`) the worker agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in five ways:
 
 - **`gh issue`, `gh pr` and GraphQL calls are blocked.** Use `gh api` REST calls instead. Scripts that need GraphQL, such as `shared/gh-verify-trusted-edit.sh` (and so most `shared/gh-checklist.sh` actions), only work from Jenkins jobs.
 - **Branches default to a `claude/` prefix.** Prompts must explicitly tell Claude to use a different branch name, e.g. `task/<epic-key>` or `librarian/<date>`.
 - **PRs are opened as drafts by default.** Prompts that want a PR ready for review must say so explicitly and pass `--field draft=false` (not `-f` or `--raw-field`, which send the string `"false"` and are treated as truthy by the API).
 - **Only single-repo sessions load the repo's `CLAUDE.md` and `.claude/settings.json` (including hooks).** Multi-repo sessions load neither, so prefer single-repo sessions. `shared/agent-settings.json` and `shared/pre-bash-guard.sh` are not deployed in either case, so state the safety rules inline in the prompt, as `minordomo-plan/system-prompt-cloud.md` does.
+- **Cloud sessions act as `wcjordan`, not the bot.** Pushes and comments from a cloud session are attributed to `wcjordan`, while Jenkins jobs use `jenkins-flipperkid[bot]`. This means: session records in issue comments are only trusted when posted by the bot (sessions can't forge them); and branch rulesets that restrict `feature/*` must not include `wcjordan` or admin roles as bypass actors, or cloud sessions would bypass them too.
 
 ---
 
 ## Agent Startup Sequence
 
-Worker containers source `shared/bootstrap.sh` before invoking Claude, which runs these scripts in order:
+This section describes the Jenkins worker startup sequence. Cloud worker sessions use none of these scripts — they receive parameters through the fire payload and set up the workspace themselves.
+
+**Jenkins** worker containers source `shared/bootstrap.sh` before invoking Claude, which runs these scripts in order:
 
 1. `shared/setup-env.sh` — derives `GH_TOKEN`, `JENKINS_USERNAME`, `BASE_BRANCH` from Jenkins-injected credentials
 2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json` and installs the hooks in `~/.claude/hooks/`
@@ -140,7 +143,7 @@ A Jenkinsfile must save the run log to `currentBuild.description` before anythin
 - Spec docs land on feature branches only via merged PRs from planning agent task branches.
 - **Put deterministic commands in shared scripts, not inline in agent prompts.** Any shell command that fetches data, checks state, or calls an API belongs in a file under `shared/` and is invoked by name from the prompt. Inline shell is only acceptable for truly one-off, single-step logic that cannot be extracted. This keeps prompts readable and commands testable.
 - **New GH calls must use `gh api` REST endpoints**, not `gh issue`, `gh pr`, or GraphQL — those are blocked in Claude cloud sessions. Existing scripts that already use `gh issue`/`gh pr` are not being migrated until a dedicated epic; only net-new GH operations use `gh api`.
-- **Workers never push.** Workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` blocks `git push` when `AGENT_ROLE` is `worker`.
+- **Jenkins workers never push.** Jenkins workers commit locally and leave the job running; `shared/publish-stage.sh` pushes the commit, ticks the checklist, and transitions labels. `shared/pre-bash-guard.sh` blocks `git push` when `AGENT_ROLE` is `worker`. Cloud workers push to their own `claude/<epic_key>-*` work branch only; Majordomo publishes those commits to the feature branch.
 
 ---
 

@@ -326,6 +326,30 @@ def respond():
                 for p in repo.get("pulls", []) if p["base"] == query["base"]]
     if match := re.fullmatch(r"git/matching-refs/(.*)", rest):
         return [{"ref": f"refs/{r}"} for r in repo.get("refs", []) if r.startswith(match.group(1))]
+    if match := re.fullmatch(r"git/ref/(.*)", rest):
+        ref_name = match.group(1)  # e.g. "heads/feature/foo-bar-1"
+        if ref_name in repo.get("refs", []):
+            return {"ref": f"refs/{ref_name}", "object": {"sha": f"sha-{ref_name[-8:]}"}}
+        fail(404, "Not Found")
+    if rest == "git/refs" and method == "POST":
+        ref = fields.get("ref", "")  # "refs/heads/..."
+        sha = fields.get("sha", "")
+        if not ref.startswith("refs/"):
+            fail(422, "Invalid ref name")
+        ref_name = ref[len("refs/"):]
+        refs = repo.setdefault("refs", [])
+        if ref_name in refs:
+            fail(422, "Reference already exists")
+        refs.append(ref_name)
+        return {"ref": ref, "object": {"sha": sha}}
+    if match := re.fullmatch(r"git/refs/(.*)", rest):
+        if method == "DELETE":
+            ref_name = match.group(1)  # e.g. "heads/feature/foo-bar-1"
+            refs = repo.get("refs", [])
+            if ref_name not in refs:
+                fail(404, "Reference does not exist")
+            refs.remove(ref_name)
+            return None
     if rest == "commits":
         return [{"commit": {"message": m}} for m in repo.get("commits", [])]
 

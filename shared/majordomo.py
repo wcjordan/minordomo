@@ -116,6 +116,27 @@ def step_load_config(config_path: str) -> tuple[dict | None, dict, list]:
     if not (isinstance(projects, list) and projects
             and all(isinstance(p, dict) and "repo" in p for p in projects)):
         problems.append("projects must be a non-empty list with repo fields")
+    else:
+        for proj in projects:
+            worker = proj.get("worker")
+            if worker is not None and worker not in ("jenkins", "claude"):
+                problems.append(
+                    f"projects[{proj['repo']}].worker must be 'jenkins' or 'claude', got {worker!r}"
+                )
+
+    worker_sessions = config.get("worker_sessions")
+    if worker_sessions is not None:
+        for field in ("stalled_hours", "max_attempts"):
+            val = worker_sessions.get(field)
+            if val is not None:
+                try:
+                    fval = float(val)
+                    if fval <= 0:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    problems.append(
+                        f"worker_sessions.{field} must be a positive number, got {val!r}"
+                    )
 
     if problems:
         msg = "; ".join(problems)
@@ -181,28 +202,89 @@ def step_usage_check(dry_run: bool) -> tuple[str, dict, list]:
         return "error", entry, [err]
 
 
-def step_requeue_and_advance(dry_run: bool) -> tuple[list, list]:
-    """Run requeue-planning.sh and advance-finished-epics.sh. Returns (log_entries, errors)."""
-    entries = []
+def _run_shared_script(script_name: str, step_name: str, dry_run: bool) -> tuple[dict, list]:
+    """Run a single shared script. Returns (log_entry, errors)."""
+    cmd = [_find_script(script_name)]
+    rc, stdout, stderr, timed_out = run_check(cmd, dry_run=dry_run)
+    combined = (stdout + stderr).strip()
+    if combined:
+        print(combined)
+    if rc != 0 or timed_out:
+        msg = (f"{script_name} {'timed out' if timed_out else f'exited {rc}'}: "
+               f"{stderr.strip()[-300:]}")
+        return ({"step": step_name, "status": "error", "message": msg},
+                [_make_error(step_name, "shared_script_failed", msg, "retried on the next run")])
+    return {"step": step_name, "status": "ok"}, []
+
+
+def step_publish_cloud_stages(config: dict, dry_run: bool) -> tuple[dict, list]:
+    """Publish finished stages from cloud workers' work branches. Returns (log_entry, errors)."""
     errors = []
-    for script_name, step_name in [
-        ("requeue-planning.sh", "requeue_planning"),
-        ("advance-finished-epics.sh", "advance_finished_epics"),
-    ]:
-        cmd = [_find_script(script_name)]
-        rc, stdout, stderr, timed_out = run_check(cmd, dry_run=dry_run)
-        combined = (stdout + stderr).strip()
-        if combined:
-            print(combined)
-        if rc != 0 or timed_out:
-            msg = (f"{script_name} {'timed out' if timed_out else f'exited {rc}'}: "
-                   f"{stderr.strip()[-300:]}")
-            entries.append({"step": step_name, "status": "error", "message": msg})
-            errors.append(_make_error(step_name, "shared_script_failed", msg,
-                                      "retried on the next run"))
-        else:
-            entries.append({"step": step_name, "status": "ok"})
-    return entries, errors
+    epics_checked = 0
+    epics_published = 0
+    base_branch = config.get("base_branch", "main")
+
+    for project in config["projects"]:
+        repo = project["repo"]
+        cmd = [_find_script("gh-list-epics.sh"), repo, "stage-in-progress"]
+        try:
+            stdout, _ = run_script(cmd, dry_run=False)
+            epics = json.loads(stdout)
+        except (RuntimeError, json.JSONDecodeError) as e:
+            errors.append(_make_error("publish_cloud_stages", "list_epics_failed", str(e),
+                                      "retried on the next run", repo=repo))
+            continue
+
+        for epic in epics:
+            number = epic["number"]
+            epic_key = epic["epic_key"]
+            epics_checked += 1
+
+            # Check if claim belongs to a cloud session (exit 0) or Jenkins (exit 1/2).
+            rc_check, _, stderr_check, _ = run_check(
+                [_find_script("worker_session.py"), "owns-claim", repo, str(number)],
+                dry_run=False, timeout=30
+            )
+            if rc_check == 2:
+                msg = (f"worker_session.py could not read GitHub for {repo}#{number}: "
+                       f"{stderr_check.strip()[-200:]}")
+                errors.append(_make_error("publish_cloud_stages", "claim_check_failed", msg,
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+            if rc_check != 0:
+                # Jenkins claim — skip
+                continue
+
+            if dry_run:
+                print(f"[dry-run] would publish cloud stages for {repo}#{number} ({epic_key})")
+                continue
+
+            worker_sessions_cfg = config.get("worker_sessions") or {}
+            stalled_hours = float(worker_sessions_cfg.get("stalled_hours", 3))
+            max_attempts = int(worker_sessions_cfg.get("max_attempts", 2))
+            cmd_publish = [_find_script("publish-cloud-stages.py"),
+                           repo, base_branch, epic_key, str(number),
+                           "--stalled-hours", str(stalled_hours),
+                           "--max-attempts", str(max_attempts)]
+            rc_pub, _, stderr_pub, timed_out_pub = run_check(
+                cmd_publish, dry_run=False, timeout=300
+            )
+            if rc_pub != 0 or timed_out_pub:
+                msg = (f"publish-cloud-stages.py "
+                       f"{'timed out' if timed_out_pub else f'exited {rc_pub}'} "
+                       f"for {repo}#{number} ({epic_key}): {stderr_pub.strip()[-300:]}")
+                errors.append(_make_error("publish_cloud_stages", "publish_failed", msg,
+                                          "retried on the next run", repo=repo, issue=number))
+            else:
+                epics_published += 1
+
+    entry = {
+        "step": "publish_cloud_stages",
+        "status": "ok" if not errors else "error",
+        "epics_checked": epics_checked,
+        "epics_published": epics_published,
+    }
+    return entry, errors
 
 
 def step_poll_gh_issues(config: dict, dry_run: bool) -> tuple[dict, list]:
@@ -355,6 +437,24 @@ def step_eval_planning_tasks(config: dict, dry_run: bool,
         }
         return entry, errors, False
 
+    # Ensure feature branch exists before touching labels
+    base_branch = config.get("base_branch", "main")
+    feature_branch = f"feature/{epic_key}"
+    rc_fb, stdout_fb, stderr_fb, timed_out_fb = run_check(
+        [_find_script("ensure-feature-branch.sh"), repo, base_branch, epic_key],
+        dry_run=False, timeout=60)
+    if rc_fb != 0 or timed_out_fb:
+        msg = (f"ensure-feature-branch.sh {'timed out' if timed_out_fb else f'exited {rc_fb}'}: "
+               f"{stderr_fb.strip()[-300:]}")
+        errors.append(_make_error("eval_planning_tasks", "ensure_feature_branch_failed", msg,
+                                  "retried on the next run", repo=repo, issue=number))
+        entry = {
+            "step": "eval_planning_tasks",
+            "status": "error",
+            "planning_agent_launched": False,
+        }
+        return entry, errors, False
+
     # Move labels before triggering
     try:
         run_script([_find_script("gh-state-label.sh"), "set", repo, str(number),
@@ -372,7 +472,6 @@ def step_eval_planning_tasks(config: dict, dry_run: bool,
         return entry, errors, False
 
     # Trigger planning agent
-    feature_branch = f"feature/{epic_key}"
     cmd_trigger = [_find_script("claude-trigger.sh"), repo, epic_key,
                    feature_branch, str(number)]
     rc, stdout, stderr, timed_out = run_check(cmd_trigger, dry_run=False, timeout=120)
@@ -544,6 +643,68 @@ def step_create_impl_tasks(config: dict, dry_run: bool) -> tuple[dict, list]:
     return entry, errors
 
 
+def _launch_cloud_worker(config: dict, repo: str, issue_number: int, epic_key: str,
+                         start_stage_num: int, errors: list) -> tuple[dict, list]:
+    """Launch a cloud worker session. Caller already holds the claim."""
+    base_branch = config.get("base_branch", "main")
+    cmd = [_find_script("launch-cloud-worker.py"),
+           repo, base_branch, epic_key, str(issue_number), str(start_stage_num)]
+    rc, _, stderr, timed_out = run_check(cmd, dry_run=False, timeout=180)
+
+    if rc == 0:
+        return ({"step": "launch_worker", "status": "ok",
+                 "worker_launched": True,
+                 "worker_kind": "claude",
+                 "epic_key": epic_key,
+                 "start_stage_num": start_stage_num,
+                 "repo": repo}, errors)
+
+    if timed_out:
+        msg = "launch-cloud-worker.py timed out; claim kept; sweep releases it after 12h"
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "claim kept; the sweep releases it after 12 hours",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    if rc == 3:
+        # Merge conflict — apply-needs-input.sh releases the claim
+        conflict_msg = (
+            f"Cloud worker could not start for {repo}#{issue_number} ({epic_key}) "
+            f"stage {start_stage_num}: merge conflict merging base branch into feature branch. "
+            f"Resolve the conflict manually and remove the needs-input label to retry."
+        )
+        subprocess.run(
+            [_find_script("apply-needs-input.sh"), repo, str(issue_number), conflict_msg],
+            capture_output=True, text=True, timeout=60, check=False
+        )
+        msg = f"launch-cloud-worker.py exited 3 (merge conflict): {stderr.strip()[-300:]}"
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "needs-input applied; human must resolve merge conflict",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    if rc == 4:
+        msg = ("launch-cloud-worker.py timed out triggering cloud routine; "
+               "session may be running; claim kept; sweep releases it after 12h")
+        errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                                  "claim kept; the sweep releases it after 12 hours",
+                                  repo=repo, issue=issue_number))
+        return ({"step": "launch_worker", "status": "error",
+                 "worker_launched": False}, errors)
+
+    # rc == 1 (or unexpected): release claim, retry next run
+    subprocess.run([_find_script("gh-claim-stage.sh"), "release", repo, str(issue_number)],
+                   capture_output=True, text=True, timeout=30, check=False)
+    msg = f"launch-cloud-worker.py exited {rc}: {stderr.strip()[-300:]}"
+    errors.append(_make_error("launch_worker", "worker_launch_failed", msg,
+                              "claim released; retried on the next run",
+                              repo=repo, issue=issue_number))
+    return ({"step": "launch_worker", "status": "error",
+             "worker_launched": False}, errors)
+
+
 def step_launch_worker(config: dict, dry_run: bool,
                        planning_launched: bool,
                        seen_impl_warnings: set) -> tuple[dict, list]:
@@ -586,12 +747,18 @@ def step_launch_worker(config: dict, dry_run: bool,
     epic_key = target["epic_key"]
     start_stage_num = target["start_stage_num"]
 
+    # Determine worker kind from project config
+    worker_kind = next(
+        (p.get("worker") for p in config.get("projects", []) if p["repo"] == repo),
+        None
+    ) or "jenkins"
+
     if dry_run:
         return ({"step": "launch_worker", "status": "ok",
                  "worker_launched": False,
                  "dry_run": True,
-                 "actions": [f"would launch worker for {repo}#{issue_number} ({epic_key}) "
-                              f"stage {start_stage_num}"]}, errors)
+                 "actions": [f"would launch {worker_kind} worker for {repo}#{issue_number} "
+                              f"({epic_key}) stage {start_stage_num}"]}, errors)
 
     # Claim the stage
     cmd_claim = [_find_script("gh-claim-stage.sh"), "claim", repo, str(issue_number)]
@@ -602,6 +769,11 @@ def step_launch_worker(config: dict, dry_run: bool,
                                   "retried on the next run", repo=repo, issue=issue_number))
         return ({"step": "launch_worker", "status": "error",
                  "worker_launched": False}, errors)
+
+    if worker_kind == "claude":
+        return _launch_cloud_worker(
+            config, repo, issue_number, epic_key, start_stage_num, errors
+        )
 
     # Trigger the Jenkins job
     cmd_trigger = [_find_script("jenkins-trigger.sh"), "minordomo-steps",
@@ -630,6 +802,7 @@ def step_launch_worker(config: dict, dry_run: bool,
 
     return ({"step": "launch_worker", "status": "ok",
              "worker_launched": True,
+             "worker_kind": "jenkins",
              "epic_key": epic_key,
              "start_stage_num": start_stage_num,
              "repo": repo}, errors)
@@ -810,6 +983,14 @@ def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]
                 epics_skipped += 1
                 continue
 
+            # Delete feature and work branches (best-effort: failures are warnings only)
+            rc_del, _, stderr_del, _ = run_check(
+                [_find_script("delete-epic-branches.sh"), repo, epic_key],
+                dry_run=False, timeout=60)
+            if rc_del != 0:
+                print(f"Warning: delete-epic-branches.sh exited {rc_del} for {epic_key}: "
+                      f"{stderr_del.strip()[-200:]}", file=sys.stderr)
+
             epics_closed += 1
             print(f"Closed {repo}#{number} ({epic_key})")
 
@@ -907,15 +1088,41 @@ def main():
     errors.extend(errs)
     checkpoint()
 
-    # Step 4: requeue and advance (run even if usage is over limit — just not step 5+)
+    # Steps 4a-4c run even if usage is over limit — just not step 5+.
+
+    # Step 4a: requeue planning
     try:
-        requeue_entries, requeue_errors = step_requeue_and_advance(dry_run)
+        entry, errs = _run_shared_script("requeue-planning.sh", "requeue_planning", dry_run)
     except Exception as e:
-        requeue_entries = [{"step": "requeue_planning", "status": "error", "message": str(e)}]
-        requeue_errors = [_make_error("requeue_planning", "shared_script_failed", str(e),
-                                      "retried on the next run")]
-    steps.extend(requeue_entries)
-    errors.extend(requeue_errors)
+        entry = {"step": "requeue_planning", "status": "error", "message": str(e)}
+        errs = [_make_error("requeue_planning", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 4b: publish cloud stages (before advance-finished-epics so it can see the updates)
+    try:
+        entry, errs = step_publish_cloud_stages(config, dry_run)
+    except Exception as e:
+        entry = {"step": "publish_cloud_stages", "status": "error", "message": str(e)}
+        errs = [_make_error("publish_cloud_stages", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 4c: advance finished epics
+    try:
+        entry, errs = _run_shared_script(
+            "advance-finished-epics.sh", "advance_finished_epics", dry_run
+        )
+    except Exception as e:
+        entry = {"step": "advance_finished_epics", "status": "error", "message": str(e)}
+        errs = [_make_error("advance_finished_epics", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
     checkpoint()
 
     # Stop here if usage over limit

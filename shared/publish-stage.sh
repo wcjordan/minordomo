@@ -139,32 +139,23 @@ else
         || fail push_failed "could not push ${FEATURE_BRANCH}"
 fi
 
-# Not fatal: the next stage retries, and run-finalizer.py opens the PR if none exists by the end.
-PR_URL=$("${SCRIPT_DIR}/ensure-epic-pr.sh" "$REPO" "$BASE_BRANCH" "$EPIC_KEY" "$GH_ISSUE_NUMBER") || {
-    echo "publish-stage: WARNING: could not open the draft PR for ${FEATURE_BRANCH}" >&2
-    PR_URL=""
-}
-
-# --- 4. Tick the checklist ---------------------------------------------------
-# The push comes first: a stage is only ticked once its commit is on the feature branch.
-"${SCRIPT_DIR}/gh-checklist.sh" tick "$REPO" "$GH_ISSUE_NUMBER" "$STAGE_NUM" >&2 \
+# --- 4. Complete the stage: open draft PR, tick checklist, transition labels ---
+# complete-stage.sh exits 1 only if the tick failed.
+COMPLETE_JSON=$("${SCRIPT_DIR}/complete-stage.sh" "$REPO" "$BASE_BRANCH" "$EPIC_KEY" "$GH_ISSUE_NUMBER" "$STAGE_NUM") \
     || fail tick_failed "pushed ${EPIC_KEY}/${STAGE_NUM} but could not tick the checklist"
 
-# Check if all stages are now done. An empty result means yes, so a failed read must not look like one.
-if ! FIRST_UNCHECKED=$("${SCRIPT_DIR}/gh-checklist.sh" first-unchecked "$REPO" "$GH_ISSUE_NUMBER"); then
+PR_URL=$(python3 -c "import json,sys; print(json.loads(sys.argv[1]).get('pr_url') or '')" "$COMPLETE_JSON" 2>/dev/null || echo "")
+ALL_DONE=$(python3 -c "
+import json,sys
+v = json.loads(sys.argv[1]).get('all_done')
+print('null' if v is None else str(v).lower())
+" "$COMPLETE_JSON" 2>/dev/null || echo "null")
+
+if [ "$ALL_DONE" = "null" ]; then
     # Nothing else moves a finished epic on, so if this may be the last stage a human has to know.
     [ -n "$MORE_STAGES" ] \
         || fail checklist_read_failed "published ${EPIC_KEY}/${STAGE_NUM} but could not check whether all stages are done; if they are, replace state:implementing with state:awaiting-final-review"
     echo "publish-stage: WARNING: could not read the checklist of ${EPIC_KEY} after ticking stage ${STAGE_NUM}" >&2
-    FIRST_UNCHECKED="unknown"
-fi
-
-if [ -z "$FIRST_UNCHECKED" ]; then
-    # All stages done — transition to awaiting-final-review.
-    "${SCRIPT_DIR}/gh-state-label.sh" set "$REPO" "$GH_ISSUE_NUMBER" state:awaiting-final-review >&2 \
-        || echo "publish-stage: WARNING: could not set state:awaiting-final-review for ${EPIC_KEY}" >&2
-    "${SCRIPT_DIR}/gh-state-label.sh" remove "$REPO" "$GH_ISSUE_NUMBER" state:implementing >&2 \
-        || echo "publish-stage: WARNING: could not remove state:implementing for ${EPIC_KEY}" >&2
 fi
 
 # Release the claim only when no further stage follows in this job.

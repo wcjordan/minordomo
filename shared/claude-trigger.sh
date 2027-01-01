@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
-# Trigger a Claude Code cloud routine for the planning agent.
-# Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>
-# Reads CLAUDE_ROUTINE_FIRE_URL_<UPPER_REPO> and CLAUDE_ROUTINE_TOKEN_<UPPER_REPO> from environment.
+# Trigger a Claude Code cloud routine.
+# Planner usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>
+#   Reads CLAUDE_ROUTINE_FIRE_URL_<UPPER_REPO> and CLAUDE_ROUTINE_TOKEN_<UPPER_REPO> from environment.
+# Worker usage: claude-trigger.sh --worker <repo> <epic_key> <feature_branch> <issue_number> <work_branch> <start_stage>
+#   Reads CLAUDE_ROUTINE_WORKER_FIRE_URL_<UPPER_REPO> and CLAUDE_ROUTINE_WORKER_TOKEN_<UPPER_REPO> from environment.
 # Hyphens in repo names are converted to underscores in the env var suffix (e.g. gcp-setup → GCP_SETUP).
 # On success: prints the claude_code_session_url from the response body to stdout and exits 0.
 # On failure: prints a descriptive error to stderr and exits 1.
 
 set -euo pipefail
 
-repo="${1:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
-epic_key="${2:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
-feature_branch="${3:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
-gh_issue_number="${4:?Usage: claude-trigger.sh <repo> <epic_key> <feature_branch> <gh_issue_number>}"
+worker_mode=false
+if [ "${1:-}" = "--worker" ]; then
+    worker_mode=true
+    shift
+fi
+
+repo="${1:?Usage: claude-trigger.sh [--worker] <repo> <epic_key> <feature_branch> <gh_issue_number> [<work_branch> <start_stage>]}"
+epic_key="${2:?Usage: claude-trigger.sh [--worker] <repo> <epic_key> <feature_branch> <gh_issue_number> [<work_branch> <start_stage>]}"
+feature_branch="${3:?Usage: claude-trigger.sh [--worker] <repo> <epic_key> <feature_branch> <gh_issue_number> [<work_branch> <start_stage>]}"
+gh_issue_number="${4:?Usage: claude-trigger.sh [--worker] <repo> <epic_key> <feature_branch> <gh_issue_number> [<work_branch> <start_stage>]}"
 
 # Convert repo name to env var suffix: hyphens → underscores, lowercase → uppercase
 repo_upper=$(echo "${repo//-/_}" | tr '[:lower:]' '[:upper:]')
 
-fire_url_var="CLAUDE_ROUTINE_FIRE_URL_${repo_upper}"
-token_var="CLAUDE_ROUTINE_TOKEN_${repo_upper}"
+if $worker_mode; then
+    work_branch="${5:?Usage (worker): claude-trigger.sh --worker <repo> <epic_key> <feature_branch> <issue_number> <work_branch> <start_stage>}"
+    start_stage="${6:?Usage (worker): claude-trigger.sh --worker <repo> <epic_key> <feature_branch> <issue_number> <work_branch> <start_stage>}"
+    fire_url_var="CLAUDE_ROUTINE_WORKER_FIRE_URL_${repo_upper}"
+    token_var="CLAUDE_ROUTINE_WORKER_TOKEN_${repo_upper}"
+else
+    fire_url_var="CLAUDE_ROUTINE_FIRE_URL_${repo_upper}"
+    token_var="CLAUDE_ROUTINE_TOKEN_${repo_upper}"
+fi
 
 fire_url="${!fire_url_var:-}"
 token="${!token_var:-}"
@@ -32,8 +47,13 @@ if [ -z "$token" ]; then
     exit 1
 fi
 
-payload=$(printf '{"text": "EPIC_KEY=%s REPO=%s FEATURE_BRANCH=%s GH_ISSUE_NUMBER=%s"}' \
-    "$epic_key" "$repo" "$feature_branch" "$gh_issue_number")
+if $worker_mode; then
+    payload=$(printf '{"text": "EPIC_KEY=%s REPO=%s FEATURE_BRANCH=%s GH_ISSUE_NUMBER=%s WORK_BRANCH=%s START_STAGE=%s"}' \
+        "$epic_key" "$repo" "$feature_branch" "$gh_issue_number" "$work_branch" "$start_stage")
+else
+    payload=$(printf '{"text": "EPIC_KEY=%s REPO=%s FEATURE_BRANCH=%s GH_ISSUE_NUMBER=%s"}' \
+        "$epic_key" "$repo" "$feature_branch" "$gh_issue_number")
+fi
 
 tmp_body=$(mktemp)
 trap 'rm -f "$tmp_body"' EXIT

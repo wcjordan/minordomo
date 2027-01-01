@@ -15,7 +15,8 @@ minordomo/
 │   └── system-prompt-cloud.md — Planning agent instructions (cloud session); fetched from main by each routine
 ├── minordomo-step/
 │   ├── Jenkinsfile         — Worker agent job (parameterized: EPIC_KEY, STAGE_NUM); manual single-step runs, interactive by default
-│   └── system-prompt.md    — Worker agent instructions
+│   ├── system-prompt.md    — Jenkins worker agent instructions
+│   └── system-prompt-cloud.md — Cloud worker agent instructions; fetched from main by each worker routine
 ├── minordomo-steps/
 │   └── Jenkinsfile         — Multi-step worker job (parameterized: EPIC_KEY, START_STAGE_NUM); runs an epic's remaining stages in one run
 ├── minordomo-librarian/
@@ -69,6 +70,9 @@ minordomo/
 │   ├── resolve-epic-key.sh — Prints an issue's epic key; reuses an existing key if there is one
 │   ├── gh-epic-key.sh      — Derives a new epic key from an issue title
 │   ├── advance-finished-epics.sh — Moves epics with every stage done to final review if a worker job did not; called by majordomo.py
+│   ├── git_helpers.py      — Shared git/subprocess helpers (clone, identity, script lookup) for Python scripts
+│   ├── worker_session.py   — Cloud worker session records: build, parse, find current; CLI: owns-claim
+│   ├── launch-cloud-worker.py — Launches a cloud worker session: merges base branch (stage 1), posts record, triggers, edits link
 │   ├── sweep-stale-tasks.sh — Releases stale stage claims; called by run-sweep.sh
 │   ├── run-sweep.sh        — Sweep entry point: runs sweep-stale-tasks.sh then file-failure-issues.py; dry-run on non-base branches
 │   ├── jenkins-get.sh      — GETs a path from Jenkins with auth; exits with HTTP status on non-200
@@ -80,7 +84,11 @@ minordomo/
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
+│   ├── ensure-feature-branch.sh — Creates feature/<epic_key> from the base branch if it doesn't exist yet
+│   ├── delete-epic-branches.sh — Deletes feature/<epic_key> and all claude/<epic_key>-* branches when an epic closes
+│   ├── complete-stage.sh   — GitHub bookkeeping after a stage's commit is on the branch: PR, tick, label transition
 │   ├── publish-stage.sh    — Publishes a finished stage: one commit, the epic PR, checklist tick
+│   ├── publish-cloud-stages.py — Publishes finished stages from a cloud worker's work branch to the feature branch
 │   ├── push-partial-work.sh — Saves a failed stage's work to a `partial/` branch
 │   ├── ensure-epic-pr.sh   — Opens the epic's draft PR if there isn't one
 │   ├── epic-pr-state.sh    — Reports the state of an epic's feature→main PR
@@ -125,6 +133,7 @@ minordomo/
 │   └── setup/
 │       ├── aws-ses-setup.md — AWS SES setup guide (IAM policy, email verification, Jenkins credentials)
 │       ├── claude-cloud-planner-setup.md — Cloud planning agent setup guide (routines, Jenkins credentials)
+│       ├── claude-cloud-worker-setup.md — Cloud worker setup guide (routine, credentials, ruleset, switch over)
 │       ├── cloud-session-tests.md — Running `make test` in a Claude Code cloud session
 │       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
 │       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
@@ -147,7 +156,7 @@ The pipeline is fully operational. Key capabilities:
 | GH Issue ingestion | Polls GH Issues → labels new ones for planning |
 | Planning agent loop | Research, Q&A, spec doc, plan approval spinoff |
 | Task prioritization | Continuity, then priority label, then issue number |
-| Worker agents | Implement and commit each stage; the job publishes it to the epic's single PR; multi-step runs (`minordomo-steps`) execute all stages for an epic in a single Jenkins run |
+| Worker agents | Implement and commit each stage; Jenkins workers run via `minordomo-steps` (all stages in one run); cloud workers run as Claude Code sessions and push to a work branch; Majordomo publishes cloud stages to the feature branch |
 | Feature→main PRs | One per epic; opened as a draft after the first stage, then cleaned up and marked ready when all stages are done |
 | GH issue state tracking | Pipeline state labels and checklist in GH issue body; `gh-list-epics.sh` for state queries |
 | Planning priority guard | Defers planning if higher-priority implementation work is available |
