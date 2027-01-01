@@ -23,7 +23,8 @@ if [[ -n "${tree}" ]]; then
 fi
 
 http_code=$(curl "${curl_args[@]}" "${url}") || {
-    echo "ERROR: curl failed for path '${path}'" >&2
+    curl_exit=$?
+    echo "ERROR: curl failed (exit ${curl_exit}) for path '${path}'" >&2
     exit 1
 }
 
