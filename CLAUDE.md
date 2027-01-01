@@ -40,7 +40,7 @@ echo '{"tool_input": {"command": "git push origin main"}}' | shared/pre-bash-gua
 
 ## Cloud Session Constraints
 
-The Librarian and the planning agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in three ways:
+The Librarian, the planning agent, and (for repos configured with `worker: claude`) the worker agent run as Claude Code cloud sessions (scheduled tasks / routines) rather than Jenkins jobs. Cloud sessions differ from Jenkins in three ways:
 
 - **`gh issue`, `gh pr` and GraphQL calls are blocked.** Use `gh api` REST calls instead. Scripts that need GraphQL, such as `shared/gh-verify-trusted-edit.sh` (and so most `shared/gh-checklist.sh` actions), only work from Jenkins jobs.
 - **Branches default to a `claude/` prefix.** Prompts must explicitly tell Claude to use a different branch name, e.g. `task/<epic-key>` or `librarian/<date>`.
@@ -50,7 +50,9 @@ The Librarian and the planning agent run as Claude Code cloud sessions (schedule
 
 ## Agent Startup Sequence
 
-Worker containers source `shared/bootstrap.sh` before invoking Claude, which runs these scripts in order:
+This section describes the Jenkins worker startup sequence. Cloud worker sessions use none of these scripts — they receive parameters through the fire payload and set up the workspace themselves.
+
+**Jenkins** worker containers source `shared/bootstrap.sh` before invoking Claude, which runs these scripts in order:
 
 1. `shared/setup-env.sh` — derives `GH_TOKEN`, `JENKINS_USERNAME`, `BASE_BRANCH` from Jenkins-injected credentials
 2. `shared/setup-claude.sh` — copies `agent-settings.json` to `~/.claude/settings.json` and installs the hooks in `~/.claude/hooks/`

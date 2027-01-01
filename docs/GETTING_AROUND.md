@@ -15,7 +15,8 @@ minordomo/
 │   └── system-prompt-cloud.md — Planning agent instructions (cloud session); fetched from main by each routine
 ├── minordomo-step/
 │   ├── Jenkinsfile         — Worker agent job (parameterized: EPIC_KEY, STAGE_NUM); manual single-step runs, interactive by default
-│   └── system-prompt.md    — Worker agent instructions
+│   ├── system-prompt.md    — Jenkins worker agent instructions
+│   └── system-prompt-cloud.md — Cloud worker agent instructions; fetched from main by each worker routine
 ├── minordomo-steps/
 │   └── Jenkinsfile         — Multi-step worker job (parameterized: EPIC_KEY, START_STAGE_NUM); runs an epic's remaining stages in one run
 ├── minordomo-librarian/
@@ -129,6 +130,7 @@ minordomo/
 │   └── setup/
 │       ├── aws-ses-setup.md — AWS SES setup guide (IAM policy, email verification, Jenkins credentials)
 │       ├── claude-cloud-planner-setup.md — Cloud planning agent setup guide (routines, Jenkins credentials)
+│       ├── claude-cloud-worker-setup.md — Cloud worker setup guide (routine, credentials, ruleset, switch over)
 │       ├── cloud-session-tests.md — Running `make test` in a Claude Code cloud session
 │       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
 │       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
@@ -151,7 +153,7 @@ The pipeline is fully operational. Key capabilities:
 | GH Issue ingestion | Polls GH Issues → labels new ones for planning |
 | Planning agent loop | Research, Q&A, spec doc, plan approval spinoff |
 | Task prioritization | Continuity, then priority label, then issue number |
-| Worker agents | Implement and commit each stage; the job publishes it to the epic's single PR; multi-step runs (`minordomo-steps`) execute all stages for an epic in a single Jenkins run |
+| Worker agents | Implement and commit each stage; Jenkins workers run via `minordomo-steps` (all stages in one run); cloud workers run as Claude Code sessions and push to a work branch; Majordomo publishes cloud stages to the feature branch |
 | Feature→main PRs | One per epic; opened as a draft after the first stage, then cleaned up and marked ready when all stages are done |
 | GH issue state tracking | Pipeline state labels and checklist in GH issue body; `gh-list-epics.sh` for state queries |
 | Planning priority guard | Defers planning if higher-priority implementation work is available |

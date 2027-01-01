@@ -122,12 +122,13 @@ Jenkins fails the build if a bound credential doesn't exist, so create the crede
 The plan PR is opened from `task/<epic_key>` to `feature/<epic_key>`. Verify the following in each target repo on GitHub:
 
 - `task/*` branches are **not** protected (they are created by the cloud session and must be pushable without review).
-- If `feature/*` branches require review before merge, confirm the connected GitHub user (`wcjordan`) can open and satisfy the review requirement (e.g. they are a repo admin or approver).
+- `claude/*` branches are **not** protected (cloud workers push to `claude/<epic-key>-<timestamp>`; they must be pushable without review).
+- If `feature/*` branches have a ruleset (as set up in `docs/setup/claude-cloud-worker-setup.md`), confirm the plan PR merge works: the planner opens a PR from `task/<epic-key>` to `feature/<epic-key>`, and squash-merging it must succeed.
 
 To check in each repo:
-1. Go to `Settings → Branches` on GitHub.
-2. Confirm no branch protection rule matches `task/*`.
-3. If a rule matches `feature/*`, note the required reviewers and confirm `wcjordan` can approve.
+1. Go to `Settings → Rules → Rulesets` on GitHub.
+2. Confirm no ruleset matches `task/*` or `claude/*`.
+3. If a ruleset matches `feature/*`, verify that squash-merging a `task/` PR into it is not blocked.
 
 ---
 
