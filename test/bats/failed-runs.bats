@@ -117,6 +117,10 @@ errors_json() {
     echo "$1" | python3 -c "import json,sys; print(json.dumps(json.loads(sys.stdin.read())['errors']))"
 }
 
+warnings_json() {
+    echo "$1" | python3 -c "import json,sys; print(json.dumps(json.loads(sys.stdin.read()).get('warnings', [])))"
+}
+
 # ---------------------------------------------------------------------------
 # Majordomo run log
 # ---------------------------------------------------------------------------
@@ -335,6 +339,82 @@ assert len(probs) == 1, f'expected 1, got {probs}'
 p = probs[0]
 assert p['step'] == 'unknown', f'step={p[\"step\"]}'
 assert p['kind'] == 'failed', f'kind={p[\"kind\"]}'
+"
+}
+
+@test "failed-runs: unreachable wfapi produces a warning with job and build count" {
+    set_builds "minordomo-steps" \
+        "{\"allBuilds\":[{\"number\":31,\"url\":\"https://j/31/\",\"result\":\"FAILURE\",\"timestamp\":${WITHIN_WINDOW_TS},\"building\":false}]}"
+    set_build_detail "minordomo-steps" "31" ""
+    # wfapi response not set → fake jenkins-get.sh returns 404
+
+    run python3 "$SCRIPT" --now "$NOW"
+    [ "$status" -eq 0 ]
+    warns=$(warnings_json "$output")
+    echo "$warns" | python3 -c "
+import json, sys
+warns = json.loads(sys.stdin.read())
+assert len(warns) == 1, f'expected 1 warning, got {warns}'
+w = warns[0]
+assert w['job'] == 'minordomo-steps', f'job={w[\"job\"]}'
+assert w['builds'] == 1, f'builds={w[\"builds\"]}'
+assert w.get('first_error'), f'expected non-empty first_error: {w}'
+assert 'jenkins-get.sh' in w['first_error'], f'expected jenkins-get.sh in first_error: {w[\"first_error\"]}'
+"
+}
+
+@test "failed-runs: multiple wfapi failures in one job yield one warning with correct count" {
+    set_builds "minordomo-steps" "{\"allBuilds\":[
+        {\"number\":32,\"url\":\"https://j/32/\",\"result\":\"FAILURE\",\"timestamp\":${WITHIN_WINDOW_TS},\"building\":false},
+        {\"number\":33,\"url\":\"https://j/33/\",\"result\":\"FAILURE\",\"timestamp\":${WITHIN_WINDOW_TS},\"building\":false}
+    ]}"
+    set_build_detail "minordomo-steps" "32" ""
+    set_build_detail "minordomo-steps" "33" ""
+    # No wfapi responses set for either build
+
+    run python3 "$SCRIPT" --now "$NOW"
+    [ "$status" -eq 0 ]
+    warns=$(warnings_json "$output")
+    echo "$warns" | python3 -c "
+import json, sys
+warns = json.loads(sys.stdin.read())
+assert len(warns) == 1, f'expected 1 warning (one per job), got {warns}'
+w = warns[0]
+assert w['builds'] == 2, f'expected 2 builds in warning, got {w[\"builds\"]}'
+"
+}
+
+@test "failed-runs: working wfapi produces no warning" {
+    set_builds "minordomo-steps" \
+        "{\"allBuilds\":[{\"number\":34,\"url\":\"https://j/34/\",\"result\":\"FAILURE\",\"timestamp\":${WITHIN_WINDOW_TS},\"building\":false}]}"
+    set_build_detail "minordomo-steps" "34" ""
+    set_wfapi "minordomo-steps" "34" '{"stages":[{"name":"Agent","status":"FAILED"}]}'
+
+    run python3 "$SCRIPT" --now "$NOW"
+    [ "$status" -eq 0 ]
+    warns=$(warnings_json "$output")
+    echo "$warns" | python3 -c "
+import json, sys
+warns = json.loads(sys.stdin.read())
+assert len(warns) == 0, f'expected no warnings when wfapi works, got {warns}'
+"
+}
+
+@test "failed-runs: wfapi failure still gives unknown/failed key (key stability)" {
+    set_builds "minordomo-steps" \
+        "{\"allBuilds\":[{\"number\":35,\"url\":\"https://j/35/\",\"result\":\"FAILURE\",\"timestamp\":${WITHIN_WINDOW_TS},\"building\":false}]}"
+    set_build_detail "minordomo-steps" "35" ""
+    # wfapi response not set → fake jenkins-get.sh returns 404
+
+    run python3 "$SCRIPT" --now "$NOW"
+    [ "$status" -eq 0 ]
+    probs=$(problems_json "$output")
+    echo "$probs" | python3 -c "
+import json, sys
+probs = json.loads(sys.stdin.read())
+assert len(probs) == 1, f'expected 1, got {probs}'
+p = probs[0]
+assert p['key'] == 'minordomo-steps/unknown/failed', f'key={p[\"key\"]}'
 "
 }
 
@@ -586,7 +666,7 @@ assert p.get('retried') is False, f'expected retried=False, got {p.get(\"retried
 # Output structure
 # ---------------------------------------------------------------------------
 
-@test "failed-runs: output has problems, last_finished, errors keys" {
+@test "failed-runs: output has problems, last_finished, warnings, errors keys" {
     run python3 "$SCRIPT" --now "$NOW"
     [ "$status" -eq 0 ]
     echo "$output" | python3 -c "
@@ -594,6 +674,7 @@ import json, sys
 d = json.loads(sys.stdin.read())
 assert 'problems' in d
 assert 'last_finished' in d
+assert 'warnings' in d
 assert 'errors' in d
 "
 }

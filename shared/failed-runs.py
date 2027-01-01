@@ -107,22 +107,22 @@ def _list_builds(job: str, base_branch: str, cutoff: datetime) -> list:
     return list(builds.values())
 
 
-def _get_wfapi_stage(job: str, base_branch: str, build_number: int) -> str:
-    """Return the name of the failed Jenkins stage, or 'none'/'unknown'."""
+def _get_wfapi_stage(job: str, base_branch: str, build_number: int) -> tuple:
+    """Return (stage_name, error_or_None). stage_name is 'none'/'unknown'/actual name."""
     path = f"job/{job}/job/{base_branch}/{build_number}/wfapi/describe"
     try:
         data = _jenkins_get(path)
         stages = data.get('stages', [])
         if not stages:
-            return 'none'
+            return 'none', None
         for stage in stages:
             status = stage.get('status', '')
             if status not in ('SUCCESS', 'NOT_EXECUTED', 'SKIPPED'):
-                return stage.get('name', 'unknown')
+                return stage.get('name', 'unknown'), None
         executed = [s for s in stages if s.get('status') != 'NOT_EXECUTED']
-        return 'none' if not executed else 'unknown'
-    except Exception:
-        return 'unknown'
+        return ('none' if not executed else 'unknown'), None
+    except Exception as e:
+        return 'unknown', str(e)
 
 
 def _is_timeout_aborted(actions: list) -> bool:
@@ -150,7 +150,7 @@ def _extract_epic_key_param(actions: list) -> str | None:
 
 def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
                  repos: list) -> tuple:
-    """Process one Jenkins job. Returns (problems_dict, last_finished_iso, error_or_None)."""
+    """Process one Jenkins job. Returns (problems_dict, last_finished_iso, error_or_None, warning_or_None)."""
     cutoff = now - timedelta(days=window_days)
     try:
         builds = _list_builds(job, base_branch, cutoff)
@@ -160,7 +160,7 @@ def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
             'kind': 'jenkins_unreachable',
             'message': f"could not list builds for {job}: {e}",
             'job': job,
-        }
+        }, None
 
     last_finished_dt = None
     candidate_builds = []
@@ -185,6 +185,7 @@ def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
     candidate_builds = candidate_builds[:100]
 
     problems = {}
+    wfapi_errors = []  # one error message per build where wfapi failed
 
     def _add_run(key, step, kind, retried, next_action, run_obj):
         if key not in problems:
@@ -263,7 +264,9 @@ def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
         if result == 'ABORTED':
             is_timeout = _is_timeout_aborted(actions)
             outcome = 'timed_out' if is_timeout else 'aborted'
-            stage_name = _get_wfapi_stage(job, base_branch, number)
+            stage_name, wfapi_err = _get_wfapi_stage(job, base_branch, number)
+            if wfapi_err:
+                wfapi_errors.append(wfapi_err)
             key = _make_key(job, stage_name, outcome)
             _add_run(key, _normalize_part(stage_name), outcome, None, None, make_run())
 
@@ -285,14 +288,23 @@ def _process_job(job: str, base_branch: str, now: datetime, window_days: int,
                     _add_run(ekey, step_n, kind_n, err.get('retried'), err.get('next'),
                              make_run(err.get('message')))
             else:
-                stage_name = _get_wfapi_stage(job, base_branch, number)
+                stage_name, wfapi_err = _get_wfapi_stage(job, base_branch, number)
+                if wfapi_err:
+                    wfapi_errors.append(wfapi_err)
                 key = _make_key(job, stage_name, 'failed')
                 _add_run(key, _normalize_part(stage_name), 'failed', None, None, make_run())
 
     last_finished_iso = (
         last_finished_dt.strftime('%Y-%m-%dT%H:%M:%SZ') if last_finished_dt else None
     )
-    return problems, last_finished_iso, None
+    wfapi_warning = None
+    if wfapi_errors:
+        wfapi_warning = {
+            'job': job,
+            'builds': len(wfapi_errors),
+            'first_error': wfapi_errors[0],
+        }
+    return problems, last_finished_iso, None, wfapi_warning
 
 
 def main():
@@ -325,18 +337,22 @@ def main():
     all_problems = {}
     last_finished = {}
     errors = []
+    warnings = []
 
     for job in JOBS:
-        problems, lf_iso, err = _process_job(job, base_branch, now, window_days, repos)
+        problems, lf_iso, err, warn = _process_job(job, base_branch, now, window_days, repos)
         all_problems.update(problems)
         if lf_iso:
             last_finished[job] = lf_iso
         if err:
             errors.append(err)
+        if warn:
+            warnings.append(warn)
 
     result = {
         'problems': list(all_problems.values()),
         'last_finished': last_finished,
+        'warnings': warnings,
         'errors': errors,
     }
     print(json.dumps(result))

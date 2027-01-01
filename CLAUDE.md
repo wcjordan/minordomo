@@ -127,6 +127,8 @@ Example: in `shared/agent-pipeline.Jenkinsfile`, `setup-workspace.sh` does a `cd
 
 When adding `sh` steps that call scripts with relative paths, verify which CWD they run from. If in doubt, use an absolute path or the `dir()` step.
 
+A Jenkinsfile must save the run log to `currentBuild.description` before anything can fail the job. The sweep (`shared/file-failure-issues.py`) and the failure email both read the build description to classify failures; if the job fails before setting it, the failure is filed under `unknown/failed` with no diagnosis.
+
 ---
 
 ## Hard Rules for All Agents
