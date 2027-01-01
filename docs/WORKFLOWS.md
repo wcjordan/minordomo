@@ -65,9 +65,11 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 - **Task branches** — used by the planning agent only; named `task/<epic-key>`
 - **task → feature PR** — the plan PR; opened ready for review (not draft); merging it approves the plan
 - **feature → base PR** — one per epic. The worker job opens it as a draft after the first stage, and each stage adds one commit. When all stages are done, Majordomo cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
-- **Partial branches** — `partial/<epic-key>-<stage>-<sha>` holds unfinished work from a failed stage, for reference. Nothing deletes these automatically
+- **Partial branches** — `partial/<epic-key>-<stage>-<sha>` holds unfinished work from a stage that failed, was aborted, or whose `claude` process was stopped mid-run, for reference. Nothing deletes these automatically
 
 Workers commit locally and never push. After each worker exits, `shared/publish-stage.sh` checks that it succeeded, folds its commits into one (tagged with an `Epic-Stage: <epic-key>/<N>` trailer), pushes the feature branch, ticks the checklist for that stage, and transitions labels when appropriate. If a stage fails, the run stops there; because finished stages are already ticked in the checklist, a later run resumes at the failed stage. If new commits were pushed to the feature branch while a stage ran, its commit is rebased onto them; if they conflict, the stage fails.
+
+When `claude` exits non-zero, `shared/handle-worker-exit.py` saves any uncommitted work to a `partial/` branch and posts a comment on the epic's issue. If no earlier failure of the same stage occurred in the last 24 hours, the `stage-in-progress` claim is released and Majordomo retries the stage on its next run. If there was an earlier failure within 24 hours, the claim is kept and the sweep releases it after 12 hours, as it does for any stale claim. When a job is aborted or times out, partial work is saved best-effort and the claim is kept so the stage is not automatically restarted.
 
 Repos that only allow squash merges get one commit per epic on the base branch; the per-stage commits are for reviewing the PR.
 

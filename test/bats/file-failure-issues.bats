@@ -115,6 +115,27 @@ PYEOF
     chmod +x "$MOCKS/failed-runs.py"
 }
 
+set_jenkins_warnings() {
+    local warnings_json="$1"
+    RECENT_ISO=$(python3 -c "
+from datetime import datetime, timedelta, timezone
+print((datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+    printf '%s\n' "$warnings_json" > "$MOCKS/warnings.json"
+    cat > "$MOCKS/failed-runs.py" << PYEOF
+#!/usr/bin/env python3
+import json, sys
+with open("$MOCKS/warnings.json") as f:
+    warnings = json.load(f)
+print(json.dumps({
+    "problems": [],
+    "last_finished": {"majordomo": "$RECENT_ISO"},
+    "warnings": warnings,
+    "errors": []
+}))
+PYEOF
+    chmod +x "$MOCKS/failed-runs.py"
+}
+
 make_problem() {
     # make_problem <key> <job> <step> <kind> <runs_json>
     python3 -c "
@@ -697,5 +718,43 @@ import json, sys
 log = json.loads(sys.stdin.read())
 assert log['status'] == 'failure', f'expected failure: {log}'
 assert len(log['errors']) > 0
+"
+}
+
+# ---------------------------------------------------------------------------
+# Warnings from failed-runs.py are copied to the read_jenkins step
+# ---------------------------------------------------------------------------
+
+@test "file-failure-issues: warnings from failed-runs appear in read_jenkins step" {
+    local warnings_json
+    warnings_json='[{"job":"minordomo-steps","builds":2,"first_error":"jenkins-get.sh returned 404"}]'
+    set_jenkins_warnings "$warnings_json"
+
+    run python3 "$SCRIPT"
+    [ "$status" -eq 0 ]
+    local rj_step
+    rj_step=$(parse_step "$output" "read_jenkins")
+    echo "$rj_step" | python3 -c "
+import json, sys
+s = json.loads(sys.stdin.read())
+assert s['status'] == 'ok', f'expected ok, got {s}'
+assert 'warnings' in s, f'expected warnings in step: {s}'
+assert len(s['warnings']) == 1, f'expected 1 warning: {s[\"warnings\"]}'
+assert s['warnings'][0]['job'] == 'minordomo-steps', f'wrong job: {s[\"warnings\"]}'
+"
+}
+
+@test "file-failure-issues: warnings-only sweep exits 0" {
+    local warnings_json
+    warnings_json='[{"job":"minordomo-steps","builds":1,"first_error":"jenkins-get.sh returned 404"}]'
+    set_jenkins_warnings "$warnings_json"
+
+    run python3 "$SCRIPT"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c "
+import json, sys
+log = json.loads(sys.stdin.read())
+assert log['status'] == 'success', f'expected success, got {log[\"status\"]}'
+assert len(log['errors']) == 0, f'expected no errors: {log[\"errors\"]}'
 "
 }

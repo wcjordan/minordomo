@@ -4,7 +4,7 @@ def call() {
     def garHost = env.GAR_HOST ?: 'us-east4-docker.pkg.dev'
     def garRepoNotify = "${garHost}/${env.GCP_PROJECT}/default-gar"
     def subject = "${env.JOB_NAME} FAILED (Build #${env.BUILD_NUMBER})"
-    def body = currentBuild.description ?: "Build failed.\nURL: ${env.BUILD_URL}"
+    def body = (currentBuild.description ?: "Build failed.") + "\nURL: ${env.BUILD_URL}"
     podTemplate(yaml: """
         apiVersion: v1
         kind: Pod

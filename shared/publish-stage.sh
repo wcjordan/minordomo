@@ -38,18 +38,17 @@ if ok:
     errors = []
 else:
     next_map = {
-        'checklist_read_failed': 'retried on the next run',
+        'checklist_read_failed': 'the sweep releases the claim after 12 hours',
         'stage_out_of_range':    'fix the checklist',
-        'wrong_branch':          'retried on the next run',
-        'no_commit':             'retried on the next run',
-        'fetch_failed':          'retried on the next run',
-        'commit_failed':         'retried on the next run',
+        'wrong_branch':          'the sweep releases the claim after 12 hours',
+        'no_commit':             'the sweep releases the claim after 12 hours',
+        'fetch_failed':          'the sweep releases the claim after 12 hours',
+        'commit_failed':         'the sweep releases the claim after 12 hours',
         'rebase_conflict':       'resolve the conflict manually',
-        'push_failed':           'retried on the next run',
+        'push_failed':           'the sweep releases the claim after 12 hours',
         'tick_failed':           'tick the checklist manually',
-        'worker_failed':         'retried on the next run',
+        'worker_failed':         'check the GitHub issue',
         'needs_input':           'check the GitHub issue for the question',
-        'claude_exit_nonzero':   'retried on the next run',
     }
     err = {'step': err_step, 'kind': err_kind, 'message': message,
            'next': next_map.get(err_kind, 'retried on the next run')}
