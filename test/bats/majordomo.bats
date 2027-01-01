@@ -157,6 +157,90 @@ EOF
     [[ "$(get_field status)" == "failure" ]]
 }
 
+@test "valid config with no new settings loads as before" {
+    # Default CONFIG_FILE has no worker or worker_sessions keys — should load fine
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field load_config status)" == "ok" ]]
+}
+
+@test "invalid config: worker with bad value fails" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: badvalue
+EOF
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_step_field load_config status)" == "error" ]]
+    parse_log | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+msg = next((s['message'] for s in d['steps'] if s['step'] == 'load_config'), '')
+assert 'worker' in msg, f'expected worker in message: {msg}'
+"
+}
+
+@test "invalid config: worker_sessions.stalled_hours not a positive number fails" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+worker_sessions:
+  stalled_hours: -1
+  max_attempts: 2
+EOF
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_step_field load_config status)" == "error" ]]
+}
+
+@test "invalid config: worker_sessions.max_attempts zero fails" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+worker_sessions:
+  stalled_hours: 3
+  max_attempts: 0
+EOF
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [[ "$(get_step_field load_config status)" == "error" ]]
+}
+
+@test "valid config: worker_sessions with valid values loads ok" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+worker_sessions:
+  stalled_hours: 3
+  max_attempts: 2
+EOF
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field load_config status)" == "ok" ]]
+}
+
+@test "valid config: worker: jenkins loads ok" {
+    cat > "$CONFIG_FILE" <<'EOF'
+allowed_gh_users:
+  - wcjordan
+projects:
+  - repo: chalk
+    worker: jenkins
+EOF
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field load_config status)" == "ok" ]]
+}
+
 # ---------------------------------------------------------------------------
 # Schedule check
 # ---------------------------------------------------------------------------

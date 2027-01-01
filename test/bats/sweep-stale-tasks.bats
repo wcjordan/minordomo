@@ -247,6 +247,143 @@ MOCK
 # GH sweep: two stale issues in one run — both swept
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# GH sweep: cloud claim — sweep leaves it alone
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: stale cloud session claim is left alone" {
+    # record created_at (2020-01-01T01:00:00Z) is after the claim time (2020-01-01T00:00:00Z)
+    # worker_session.py calls `gh api --paginate <url>`, so match on full args string
+    cat > "$MOCKS/gh" << 'MOCK_CLOUD'
+#!/usr/bin/env bash
+args_str="$*"
+# worker_session.py uses: gh api --paginate /repos/.../comments and .../timeline
+if [[ "$args_str" == *"issues/99/comments"* ]]; then
+    python3 -c "
+import json
+record = {'epic_key': 'minordomo-test_epic-99', 'branch': 'claude/x-20200101010000',
+          'start_stage': 1, 'session_url': '', 'status': 'started'}
+body = '<!-- minordomo-worker-session: ' + json.dumps(record) + ' -->'
+comments = [{'id': 1, 'body': body, 'user': {'login': 'jenkins-flipperkid[bot]'},
+             'created_at': '2020-01-01T01:00:00Z'}]
+print(json.dumps(comments))
+"
+    exit 0
+fi
+if [[ "$args_str" == *"issues/99/timeline"* ]]; then
+    echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2020-01-01T00:00:00Z"}]'
+    exit 0
+fi
+subcmd="$1"
+arg2="$2"
+case "$subcmd-$arg2" in
+    api-repos/wcjordan/minordomo/issues\?*)
+        echo '[{"number":99,"title":"Test epic"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/*/issues\?*)
+        echo '[]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues/99/timeline*)
+        echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2020-01-01T00:00:00Z"}]'
+        exit 0
+        ;;
+    api-/repos/wcjordan/minordomo/issues/99)
+        echo '{"title":"Test epic","labels":[],"body":"---\n## Implementation Stages\n\n- [ ] Stage 1: Test stage"}'
+        exit 0
+        ;;
+    api-graphql)
+        echo '{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}'
+        exit 0
+        ;;
+    api---method)
+        exit 0
+        ;;
+    api-/repos/*)
+        echo '[]'
+        exit 0
+        ;;
+    issue-comment)
+        touch "$MOCKS/gh-comment-posted"
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+MOCK_CLOUD
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    # Cloud claim: no comment posted, sweep count stays 0
+    [ ! -f "$MOCKS/gh-comment-posted" ]
+    echo "$output" | grep -q "GH sweep: released 0 stale claim(s)"
+}
+
+# ---------------------------------------------------------------------------
+# GH sweep: owns-claim returns exit 2 — claim kept, error logged
+# ---------------------------------------------------------------------------
+
+@test "GH sweep: owns-claim read error keeps claim and logs error" {
+    # worker_session.py uses: gh api --paginate /repos/.../comments and .../timeline
+    cat > "$MOCKS/gh" << 'MOCK3'
+#!/usr/bin/env bash
+args_str="$*"
+if [[ "$args_str" == *"issues/99/comments"* ]]; then
+    echo "gh: Bad Gateway (HTTP 502)" >&2
+    exit 1
+fi
+if [[ "$args_str" == *"issues/99/timeline"* ]]; then
+    echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2020-01-01T00:00:00Z"}]'
+    exit 0
+fi
+subcmd="$1"
+arg2="$2"
+case "$subcmd-$arg2" in
+    api-repos/wcjordan/minordomo/issues\?*)
+        echo '[{"number":99,"title":"Test epic"}]'
+        exit 0
+        ;;
+    api-repos/wcjordan/*/issues\?*)
+        echo '[]'
+        exit 0
+        ;;
+    api-repos/wcjordan/minordomo/issues/99/timeline*)
+        echo '[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2020-01-01T00:00:00Z"}]'
+        exit 0
+        ;;
+    api-graphql)
+        echo '{"data":{"repository":{"issue":{"lastEditedAt":null,"editor":null}}}}'
+        exit 0
+        ;;
+    issue-comment)
+        touch "$MOCKS/gh-comment-posted"
+        exit 0
+        ;;
+    api---method)
+        exit 0
+        ;;
+    api-/repos/*)
+        echo '[]'
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+MOCK3
+    chmod +x "$MOCKS/gh"
+
+    run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    # Claim not released: no comment, sweep count stays 0
+    [ ! -f "$MOCKS/gh-comment-posted" ]
+    echo "$output" | grep -q "GH sweep: released 0 stale claim(s)"
+    echo "$output" | grep -qi "ERROR.*Could not determine claim owner"
+}
+
 @test "GH sweep: two stale issues are both swept" {
     # Return two stale issues
     cat > "$MOCKS/gh" << 'MOCK'

@@ -116,6 +116,27 @@ def step_load_config(config_path: str) -> tuple[dict | None, dict, list]:
     if not (isinstance(projects, list) and projects
             and all(isinstance(p, dict) and "repo" in p for p in projects)):
         problems.append("projects must be a non-empty list with repo fields")
+    else:
+        for proj in projects:
+            worker = proj.get("worker")
+            if worker is not None and worker not in ("jenkins", "claude"):
+                problems.append(
+                    f"projects[{proj['repo']}].worker must be 'jenkins' or 'claude', got {worker!r}"
+                )
+
+    worker_sessions = config.get("worker_sessions")
+    if worker_sessions is not None:
+        for field in ("stalled_hours", "max_attempts"):
+            val = worker_sessions.get(field)
+            if val is not None:
+                try:
+                    fval = float(val)
+                    if fval <= 0:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    problems.append(
+                        f"worker_sessions.{field} must be a positive number, got {val!r}"
+                    )
 
     if problems:
         msg = "; ".join(problems)
