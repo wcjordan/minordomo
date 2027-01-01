@@ -39,6 +39,14 @@ with open(calls, 'a') as f:
 sys.exit(0)
 MOCK
     chmod +x "$FAKE_SHARED/file-failure-issues.py"
+
+    # Default update-heartbeat.sh: succeeds
+    cat > "$FAKE_SHARED/update-heartbeat.sh" << MOCK
+#!/usr/bin/env bash
+echo "heartbeat" >> "\$CALLS"
+exit 0
+MOCK
+    chmod +x "$FAKE_SHARED/update-heartbeat.sh"
 }
 
 @test "on base branch: runs both scripts and succeeds" {
@@ -103,4 +111,63 @@ MOCK
     run bash "$SCRIPT"
     [ "$status" -eq 0 ]
     grep -q "sweep-run.log" "$CALLS"
+}
+
+@test "on base branch: heartbeat is updated after filing" {
+    export BRANCH_NAME="main"
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    grep -q "^heartbeat$" "$CALLS"
+}
+
+@test "on feature branch: heartbeat is not updated" {
+    export BRANCH_NAME="feature/my-epic"
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    ! grep -q "^heartbeat$" "$CALLS"
+}
+
+@test "heartbeat runs even when sweep-stale-tasks fails" {
+    export BRANCH_NAME="main"
+    cat > "$FAKE_SHARED/sweep-stale-tasks.sh" << 'MOCK'
+#!/usr/bin/env bash
+echo "stale" >> "$CALLS"
+exit 1
+MOCK
+    chmod +x "$FAKE_SHARED/sweep-stale-tasks.sh"
+
+    run bash "$SCRIPT"
+    [ "$status" -ne 0 ]
+    grep -q "^heartbeat$" "$CALLS"
+}
+
+@test "heartbeat runs even when filer fails" {
+    export BRANCH_NAME="main"
+    cat > "$FAKE_SHARED/file-failure-issues.py" << MOCK
+#!/usr/bin/env python3
+import sys, os
+calls = os.environ.get('CALLS', '/tmp/calls.txt')
+with open(calls, 'a') as f:
+    f.write('filer ' + ' '.join(sys.argv[1:]) + '\n')
+sys.exit(1)
+MOCK
+    chmod +x "$FAKE_SHARED/file-failure-issues.py"
+
+    run bash "$SCRIPT"
+    [ "$status" -ne 0 ]
+    grep -q "^heartbeat$" "$CALLS"
+}
+
+@test "if heartbeat fails, job exits non-zero" {
+    export BRANCH_NAME="main"
+    cat > "$FAKE_SHARED/update-heartbeat.sh" << 'MOCK'
+#!/usr/bin/env bash
+echo "heartbeat" >> "$CALLS"
+exit 1
+MOCK
+    chmod +x "$FAKE_SHARED/update-heartbeat.sh"
+
+    run bash "$SCRIPT"
+    [ "$status" -ne 0 ]
+    grep -q "^heartbeat$" "$CALLS"
 }

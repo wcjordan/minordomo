@@ -414,7 +414,9 @@ def respond():
         comments = issue.setdefault("comments", [])
         new_id = max((c["id"] if isinstance(c, dict) else i + 1
                       for i, c in enumerate(comments)), default=0) + 1
-        comment = {"id": new_id, "body": fields["body"]}
+        commenter = os.environ.get("GH_COMMENTER", "jenkins-flipperkid[bot]")
+        comment = {"id": new_id, "body": fields["body"],
+                   "user": {"login": commenter}, "created_at": now()}
         comments.append(comment)
         return comment
 

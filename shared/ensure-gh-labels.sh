@@ -19,6 +19,7 @@ LABELS=(
     "state:blocked-untrusted-edit"
     "backlog"
     "pipeline-failure"
+    "pipeline-heartbeat"
 )
 
 EXISTING=$(gh api "/repos/wcjordan/${REPO}/labels?per_page=100" --paginate --jq '.[].name')

@@ -75,6 +75,8 @@ minordomo/
 │   ├── failed-runs.py      — Reads failed Jenkins builds and classifies them into problems
 │   ├── failure_report.py   — Pure-function module: redaction, issue title/body/runs-comment generation for pipeline-failure issues
 │   ├── file-failure-issues.py — Files and updates GitHub issues for recurring pipeline failures; run by the sweep job
+│   ├── update-heartbeat.sh — Writes the current UTC time to the pipeline-heartbeat issue; called by run-sweep.sh on the base branch
+│   ├── check-heartbeat.sh  — Checks the pipeline-heartbeat issue; alerts the owner if over 10 hours old; run by GH Actions
 │   │
 │   │   # Branches and PRs
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
@@ -122,6 +124,7 @@ minordomo/
 │       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
 │       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
 ├── .github/workflows/ci.yml — Runs `make test` on pull requests
+├── .github/workflows/pipeline-heartbeat.yml — Checks the pipeline heartbeat every 6 hours; alerts if stale
 ├── AGENTS.md                — Symlink to CLAUDE.md
 ├── CLAUDE.md                — Agent trust model and implementation patterns
 ├── README.md                — Setup and configuration
@@ -147,7 +150,8 @@ The pipeline is fully operational. Key capabilities:
 | Failure notifications | SES email on pipeline failure; triggered by hard Jenkins failure or agent-reported errors |
 | Discord PR notifications | Discord message when Majordomo marks an epic's PR ready for review, or when an agent in a Jenkins job needs input; `discord-webhook-url` Jenkins credential required |
 | Cloud planning agent | Majordomo starts a Claude Code cloud session for each planning run; each repo has its own routine |
-| Stale task sweep | Every 4 hours (main only): releases stale stage claims, then files GitHub issues for recurring pipeline failures |
+| Stale task sweep | Every 4 hours (main only): releases stale stage claims, files GitHub issues for recurring pipeline failures, and updates the pipeline heartbeat |
+| Pipeline heartbeat | Sweep writes a timestamp to a GH issue each run; a GH Actions workflow (`pipeline-heartbeat.yml`) alerts the owner if the timestamp is over 10 hours old |
 | Documentation Librarian | Weekly Claude Code scheduled task: detects structural and content drift in docs, integrates agent suggestions from `docs/suggestions/`, opens a PR to main when changes are needed |
 
 See [`docs/agent-workflow-spec.md`](agent-workflow-spec.md) for the full capability descriptions and Majordomo run sequence. See [`docs/FUTURE_WORK.md`](FUTURE_WORK.md) for planned capabilities not yet implemented.

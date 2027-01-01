@@ -33,7 +33,7 @@ using an Implementation Stages checklist in the issue body.
 | `P0`–`P4` | Priority (`P0` is highest); `P2` is applied at ingestion if none is set |
 | `backlog`, `skip` | Majordomo ignores the issue |
 | `pipeline-failure` | Filed by the sweep job for a recurring pipeline failure; remove `backlog` to have it planned, or close as not planned to mute it permanently |
-| `pipeline-heartbeat` | Marks the issue used as a heartbeat by the sweep; never ingested by Majordomo (`skip`) |
+| `pipeline-heartbeat` | Marks the issue used as a heartbeat by the sweep; never ingested by Majordomo (`skip`). `shared/check-heartbeat.sh` alerts the owner if not updated for 10+ hours. |
 
 If the worker hits a blocker requiring human input, it applies the `needs-input` label to the GH Issue
 and releases the `stage-in-progress` claim so it can be re-claimed once the human resolves the blocker.
@@ -115,6 +115,18 @@ Majordomo launches at most one worker per run via `minordomo-steps` (which runs 
 **Planning agent priority guard:** Before launching a planning agent, Majordomo checks whether any higher-priority implementation work is available via `gh-list-impl-ready.sh`. If the best ready epic has a strictly lower numeric priority (0=P0 best) than the selected planning issue, the planning agent launch is deferred and worker launch handles implementation work instead. Equal priorities or no ready implementation epics → planning agent proceeds as normal.
 
 Stage ordering within an epic is determined by the checklist order in the issue body — stages are ticked from top to bottom, and `gh-checklist.sh first-unchecked` returns the next stage number to run.
+
+---
+
+## Pipeline Heartbeat
+
+The sweep job writes the current UTC timestamp to a `pipeline-heartbeat` issue in `minordomo` on every run (see `shared/update-heartbeat.sh`). If Jenkins or the sweep stops, this timestamp goes stale.
+
+A GitHub Actions workflow (`.github/workflows/pipeline-heartbeat.yml`) runs `shared/check-heartbeat.sh` every 6 hours. If the heartbeat is over 10 hours old, it posts one comment mentioning the owner and exits 1 (failing the workflow). A second check within the same outage adds no further comment; a new outage after the sweep resumes produces a new comment.
+
+The heartbeat issue has labels `skip` and `pipeline-heartbeat` so Majordomo never ingests it.
+
+**To handle a pipeline-failure issue:** remove the `backlog` label to have Majordomo plan a fix, or close as `not planned` to mute the problem permanently. Reopening the issue unmutes it.
 
 ---
 
