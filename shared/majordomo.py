@@ -906,9 +906,6 @@ def main():
     steps.append(entry)
     errors.extend(errs)
     checkpoint()
-    if usage_action == "exit":
-        _emit_final(steps, errors, run_id, timestamp, config, dry_run, log_file)
-        return 0
 
     # Step 4: requeue and advance (run even if usage is over limit — just not step 5+)
     try:

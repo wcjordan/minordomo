@@ -36,7 +36,7 @@ After each worker exits, `shared/publish-stage.sh` folds the worker's commits in
 
 ### Idle Skip
 
-`shared/majordomo.py` checks GitHub state inline at each step and skips that step when there is nothing to do. The script exits 0 and does nothing when the schedule window is not active, the usage limit is reached, or no GH issues need action. No separate check-before-launch step is needed.
+`shared/majordomo.py` checks GitHub state inline at each step and skips that step when there is nothing to do. The script exits 0 and does nothing when the schedule window is not active or no GH issues need action. When the usage limit is reached, it runs only `shared/requeue-planning.sh` and `shared/advance-finished-epics.sh`, then exits — 0 if both succeed, 1 if either fails. No separate check-before-launch step is needed.
 
 ### Feature → Main PRs
 
@@ -71,7 +71,7 @@ A Claude Code cloud scheduled task runs weekly (Mondays at 09:07 UTC). It detect
 
 1. `load_config` — load and validate `shared/config.yaml`
 2. `schedule_check` — exit early if outside the configured schedule window
-3. `usage_check` — check Claude usage; skip agent launches if over the limit (maintenance steps still run)
+3. `usage_check` — check Claude usage; over the limit the run stops after step 4 (maintenance steps run, agent launches are skipped)
 4. Run `shared/requeue-planning.sh` and `shared/advance-finished-epics.sh`
 5. `poll_gh_issues` — ingest new GH issues: apply `pipeline-ingested`, `state:planning` and priority labels
 6. `eval_planning_tasks` — evaluate `state:planning` issues and launch at most one planning agent (subject to the priority guard)

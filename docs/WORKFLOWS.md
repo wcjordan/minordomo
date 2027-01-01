@@ -90,7 +90,7 @@ Before marking the feature→main PR ready, Majordomo runs `shared/run-finalizer
 The Majordomo job runs every 30 minutes via `shared/majordomo.py`. Each run:
 
 1. Checks the schedule (`shared/check-schedule.py`) and exits early if outside the configured window.
-2. Checks Claude usage (`shared/check-usage.py`) and skips agent launches if the weekly limit is reached (maintenance steps still run).
+2. Checks Claude usage (`shared/check-usage.py`); over the limit the run stops after item 3 (exits 0 if both maintenance scripts succeed, 1 if either fails; agent launches are skipped).
 3. Requeues issues whose planning sessions ended without a plan PR (`shared/requeue-planning.sh`) and advances epics with all stages done to final review (`shared/advance-finished-epics.sh`).
 4. Ingests new GH issues and labels them for planning.
 5. Launches at most one planning agent for the highest-priority `state:planning` issue.
