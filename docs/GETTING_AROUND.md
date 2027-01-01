@@ -85,6 +85,7 @@ minordomo/
 │   ├── plan-pr-state.sh    — Reports the state of an epic's plan PR
 │   ├── complete-stage.sh   — GitHub bookkeeping after a stage's commit is on the branch: PR, tick, label transition
 │   ├── publish-stage.sh    — Publishes a finished stage: one commit, the epic PR, checklist tick
+│   ├── publish-cloud-stages.py — Publishes finished stages from a cloud worker's work branch to the feature branch
 │   ├── push-partial-work.sh — Saves a failed stage's work to a `partial/` branch
 │   ├── ensure-epic-pr.sh   — Opens the epic's draft PR if there isn't one
 │   ├── epic-pr-state.sh    — Reports the state of an epic's feature→main PR

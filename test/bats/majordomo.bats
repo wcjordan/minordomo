@@ -81,10 +81,22 @@ EOF
 exit 0
 EOF
 
+    # Default mock: publish-cloud-stages.py succeeds (no-op: no cloud claims in default state)
+    PUBLISH_CLOUD_CALLS="$BATS_TEST_TMPDIR/publish-cloud-calls.txt"
+    touch "$PUBLISH_CLOUD_CALLS"
+    cat > "$MOCKS/publish-cloud-stages.py" <<EOF
+#!/usr/bin/env python3
+import sys
+with open("$PUBLISH_CLOUD_CALLS", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+sys.exit(0)
+EOF
+
     chmod +x "$MOCKS"/*
 
     # Required env vars for scripts that check them
     export GH_TOKEN="${GH_TOKEN:-test-token}"
+    export ROOT_DOMAIN="${ROOT_DOMAIN:-minordomo.example.com}"
 }
 
 run_majordomo() {
@@ -400,6 +412,99 @@ names = [s['step'] for s in d.get('steps', [])]
 assert 'poll_gh_issues' not in names, f'poll_gh_issues should not run: {names}'
 "
     ! grep -qF "POST" "$GH_CALLS"
+}
+
+# ---------------------------------------------------------------------------
+# publish_cloud_stages
+# ---------------------------------------------------------------------------
+
+@test "publish_cloud_stages: Jenkins claim (no session record) — script not called" {
+    # Issue with stage-in-progress but no bot session record → Jenkins claim
+    setup_fake_gh '{"chalk":{"issues":{
+        "99":{"title":"Running Epic","labels":["state:implementing","P2","pipeline-ingested","stage-in-progress"],
+              "state":"open","comments":[],"timeline":[]}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-running_epic-99"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+
+    # publish-cloud-stages.py NOT called (Jenkins claim)
+    ! grep -q "chalk main" "$PUBLISH_CLOUD_CALLS"
+}
+
+@test "publish_cloud_stages: cloud claim — script called" {
+    # Issue with stage-in-progress and a bot session record → cloud claim
+    setup_fake_gh '{"chalk":{"issues":{
+        "99":{"title":"Running Epic","labels":["state:implementing","P2","pipeline-ingested","stage-in-progress"],
+              "state":"open",
+              "comments":[{"id":1,"body":"<!-- minordomo-worker-session: {\"epic_key\":\"chalk-running_epic-99\",\"branch\":\"claude/chalk-running_epic-99-20240101\",\"start_stage\":1,\"session_url\":\"\",\"status\":\"started\"} -->","user":{"login":"jenkins-flipperkid[bot]"},"created_at":"2024-01-01T00:01:00Z"}],
+              "timeline":[{"event":"labeled","label":{"name":"stage-in-progress"},"created_at":"2024-01-01T00:00:00Z"}]}
+    },"labels":[],"pulls":[]}}'
+
+    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "chalk-running_epic-99"
+EOF
+    chmod +x "$MOCKS/resolve-epic-key.sh"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+
+    # publish-cloud-stages.py called for this epic
+    grep -q "chalk main chalk-running_epic-99 99" "$PUBLISH_CLOUD_CALLS"
+}
+
+@test "publish_cloud_stages: runs before advance-finished-epics.sh when over usage limit" {
+    ADVANCE_RAN="$BATS_TEST_TMPDIR/advance-ran"
+
+    cat > "$MOCKS/advance-finished-epics.sh" <<EOF
+#!/usr/bin/env bash
+touch "$ADVANCE_RAN"
+exit 0
+EOF
+    chmod +x "$MOCKS/advance-finished-epics.sh"
+
+    cat > "$MOCKS/check-usage.py" <<'EOF'
+#!/usr/bin/env python3
+import json, sys
+print(json.dumps({"step":"usage_check","status":"ok","action":"exit","reason":"usage_over_threshold"}))
+sys.exit(1)
+EOF
+
+    run_majordomo
+    # Both steps ran even over the usage limit (advance via its touch file; publish via log)
+    [ -f "$ADVANCE_RAN" ]
+    parse_log | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+names = [s['step'] for s in d.get('steps', [])]
+assert 'publish_cloud_stages' in names, f'publish_cloud_stages should run: {names}'
+assert 'advance_finished_epics' in names, f'advance_finished_epics should run: {names}'
+assert 'poll_gh_issues' not in names, f'poll_gh_issues should not run: {names}'
+# publish_cloud_stages must appear before advance_finished_epics in the log
+pi = names.index('publish_cloud_stages')
+ai = names.index('advance_finished_epics')
+assert pi < ai, f'publish_cloud_stages (index {pi}) must precede advance_finished_epics (index {ai})'
+"
+}
+
+@test "publish_cloud_stages: dry run — step appears but no writes" {
+    run_majordomo --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$(get_field dry_run)" == "True" ]]
+    parse_log | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+names = [s['step'] for s in d.get('steps', [])]
+assert 'publish_cloud_stages' in names, f'publish_cloud_stages should appear: {names}'
+"
+    ! grep -qE "(POST|PATCH|DELETE)" "$GH_CALLS"
 }
 
 # ---------------------------------------------------------------------------
@@ -1662,8 +1767,8 @@ EOF
 
 @test "every shared script majordomo.py runs exists and is executable" {
     local names name failed=0
-    names="$(grep -oE '_find_script\("[^"]+"\)|\("[a-z-]+\.(sh|py)", "' "$SCRIPT" \
-        | grep -oE '[a-z-]+\.(sh|py)' | sort -u)"
+    names="$(grep -oE '_find_script\("[^"]+"\)|\("[a-z_-]+\.(sh|py)", "' "$SCRIPT" \
+        | grep -oE '[a-z_-]+\.(sh|py)' | sort -u)"
     [[ "$names" == *check-schedule.py* && "$names" == *requeue-planning.sh* ]]
     for name in $names; do
         if [ ! -x "$REPO_ROOT/shared/$name" ]; then

@@ -202,28 +202,84 @@ def step_usage_check(dry_run: bool) -> tuple[str, dict, list]:
         return "error", entry, [err]
 
 
-def step_requeue_and_advance(dry_run: bool) -> tuple[list, list]:
-    """Run requeue-planning.sh and advance-finished-epics.sh. Returns (log_entries, errors)."""
-    entries = []
+def _run_shared_script(script_name: str, step_name: str, dry_run: bool) -> tuple[dict, list]:
+    """Run a single shared script. Returns (log_entry, errors)."""
+    cmd = [_find_script(script_name)]
+    rc, stdout, stderr, timed_out = run_check(cmd, dry_run=dry_run)
+    combined = (stdout + stderr).strip()
+    if combined:
+        print(combined)
+    if rc != 0 or timed_out:
+        msg = (f"{script_name} {'timed out' if timed_out else f'exited {rc}'}: "
+               f"{stderr.strip()[-300:]}")
+        return ({"step": step_name, "status": "error", "message": msg},
+                [_make_error(step_name, "shared_script_failed", msg, "retried on the next run")])
+    return {"step": step_name, "status": "ok"}, []
+
+
+def step_publish_cloud_stages(config: dict, dry_run: bool) -> tuple[dict, list]:
+    """Publish finished stages from cloud workers' work branches. Returns (log_entry, errors)."""
     errors = []
-    for script_name, step_name in [
-        ("requeue-planning.sh", "requeue_planning"),
-        ("advance-finished-epics.sh", "advance_finished_epics"),
-    ]:
-        cmd = [_find_script(script_name)]
-        rc, stdout, stderr, timed_out = run_check(cmd, dry_run=dry_run)
-        combined = (stdout + stderr).strip()
-        if combined:
-            print(combined)
-        if rc != 0 or timed_out:
-            msg = (f"{script_name} {'timed out' if timed_out else f'exited {rc}'}: "
-                   f"{stderr.strip()[-300:]}")
-            entries.append({"step": step_name, "status": "error", "message": msg})
-            errors.append(_make_error(step_name, "shared_script_failed", msg,
-                                      "retried on the next run"))
-        else:
-            entries.append({"step": step_name, "status": "ok"})
-    return entries, errors
+    epics_checked = 0
+    epics_published = 0
+    base_branch = config.get("base_branch", "main")
+
+    for project in config["projects"]:
+        repo = project["repo"]
+        cmd = [_find_script("gh-list-epics.sh"), repo, "stage-in-progress"]
+        try:
+            stdout, _ = run_script(cmd, dry_run=False)
+            epics = json.loads(stdout)
+        except (RuntimeError, json.JSONDecodeError) as e:
+            errors.append(_make_error("publish_cloud_stages", "list_epics_failed", str(e),
+                                      "retried on the next run", repo=repo))
+            continue
+
+        for epic in epics:
+            number = epic["number"]
+            epic_key = epic["epic_key"]
+            epics_checked += 1
+
+            # Check if claim belongs to a cloud session (exit 0) or Jenkins (exit 1/2).
+            rc_check, _, stderr_check, _ = run_check(
+                [_find_script("worker_session.py"), "owns-claim", repo, str(number)],
+                dry_run=False, timeout=30
+            )
+            if rc_check == 2:
+                msg = (f"worker_session.py could not read GitHub for {repo}#{number}: "
+                       f"{stderr_check.strip()[-200:]}")
+                errors.append(_make_error("publish_cloud_stages", "claim_check_failed", msg,
+                                          "retried on the next run", repo=repo, issue=number))
+                continue
+            if rc_check != 0:
+                # Jenkins claim — skip
+                continue
+
+            if dry_run:
+                print(f"[dry-run] would publish cloud stages for {repo}#{number} ({epic_key})")
+                continue
+
+            cmd_publish = [_find_script("publish-cloud-stages.py"),
+                           repo, base_branch, epic_key, str(number)]
+            rc_pub, _, stderr_pub, timed_out_pub = run_check(
+                cmd_publish, dry_run=False, timeout=300
+            )
+            if rc_pub != 0 or timed_out_pub:
+                msg = (f"publish-cloud-stages.py "
+                       f"{'timed out' if timed_out_pub else f'exited {rc_pub}'} "
+                       f"for {repo}#{number} ({epic_key}): {stderr_pub.strip()[-300:]}")
+                errors.append(_make_error("publish_cloud_stages", "publish_failed", msg,
+                                          "retried on the next run", repo=repo, issue=number))
+            else:
+                epics_published += 1
+
+    entry = {
+        "step": "publish_cloud_stages",
+        "status": "ok" if not errors else "error",
+        "epics_checked": epics_checked,
+        "epics_published": epics_published,
+    }
+    return entry, errors
 
 
 def step_poll_gh_issues(config: dict, dry_run: bool) -> tuple[dict, list]:
@@ -1002,15 +1058,41 @@ def main():
     errors.extend(errs)
     checkpoint()
 
-    # Step 4: requeue and advance (run even if usage is over limit — just not step 5+)
+    # Steps 4a-4c run even if usage is over limit — just not step 5+.
+
+    # Step 4a: requeue planning
     try:
-        requeue_entries, requeue_errors = step_requeue_and_advance(dry_run)
+        entry, errs = _run_shared_script("requeue-planning.sh", "requeue_planning", dry_run)
     except Exception as e:
-        requeue_entries = [{"step": "requeue_planning", "status": "error", "message": str(e)}]
-        requeue_errors = [_make_error("requeue_planning", "shared_script_failed", str(e),
-                                      "retried on the next run")]
-    steps.extend(requeue_entries)
-    errors.extend(requeue_errors)
+        entry = {"step": "requeue_planning", "status": "error", "message": str(e)}
+        errs = [_make_error("requeue_planning", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 4b: publish cloud stages (before advance-finished-epics so it can see the updates)
+    try:
+        entry, errs = step_publish_cloud_stages(config, dry_run)
+    except Exception as e:
+        entry = {"step": "publish_cloud_stages", "status": "error", "message": str(e)}
+        errs = [_make_error("publish_cloud_stages", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
+    checkpoint()
+
+    # Step 4c: advance finished epics
+    try:
+        entry, errs = _run_shared_script(
+            "advance-finished-epics.sh", "advance_finished_epics", dry_run
+        )
+    except Exception as e:
+        entry = {"step": "advance_finished_epics", "status": "error", "message": str(e)}
+        errs = [_make_error("advance_finished_epics", "shared_script_failed", str(e),
+                            "retried on the next run")]
+    steps.append(entry)
+    errors.extend(errs)
     checkpoint()
 
     # Stop here if usage over limit
