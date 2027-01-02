@@ -124,3 +124,12 @@ Measure `make test` again. Add the time to the Results section and the commit me
 - The four files pass as root and as a non-root user
 - The final time of `make test` is in the Results section and the commit message, and is lower than after stage 2 on the same machine
 - `make test` passes
+
+## Results
+
+Time of `make test`, one run each, measured in the same 4-CPU cloud session, as root:
+
+| When | Time | bats tests |
+|---|---|---|
+| Before (bats files in sequence) | 4 min 24 s, including installing shellcheck and bats | 713 |
+| After stage 2 (bats files in parallel) | 1 min 29 s | 727 |

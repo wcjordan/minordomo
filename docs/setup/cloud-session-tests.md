@@ -45,9 +45,9 @@ All three are on the default allowlist in the cloud environment. No other extern
 | Step | Time (measured) |
 |---|---|
 | `apt-get update && apt-get install -y shellcheck bats` | ~7 s |
-| `make test` (518 bats tests, 9 sections) | ~2 min 25 s |
+| `make test` (727 bats tests, 9 sections, 4 CPUs) | ~1 min 30 s |
 
-The total is over the Bash tool's 2-minute default timeout. Ask for a 10-minute timeout when running `make test`:
+The bats files run in parallel, one per CPU, so the time depends on the machine. The total is close to the Bash tool's 2-minute default timeout, so ask for a 10-minute timeout when running `make test`:
 
 ```
 Run `make test` with a 10-minute timeout.

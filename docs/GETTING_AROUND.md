@@ -115,6 +115,7 @@ minordomo/
 │   ├── bats/               — Bats unit tests for shared shell scripts
 │   ├── fixtures/           — Test fixture data
 │   ├── run-all.sh          — Test runner (invoked by `make test`)
+│   ├── run-bats.sh         — Runs the bats files in parallel, one per CPU (override with `BATS_JOBS`)
 │   ├── install-deps.sh     — Installs shellcheck/bats/jq via brew or apt-get when missing
 │   ├── dry-run.sh          — Smoke test of the setup scripts, without external accounts
 │   ├── shellcheck.sh       — Shellcheck linter
