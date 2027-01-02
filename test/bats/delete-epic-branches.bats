@@ -90,3 +90,47 @@ setup() {
     [[ "$REFS" == *"heads/feature/chalk-my_epic-50"* ]]
     [[ "$REFS" == *"heads/claude/chalk-my_epic-50-20230101120000"* ]]
 }
+
+# Make deletions of the given refs fail with a ruleset violation; no arguments clears them.
+protect_refs() {
+    local state
+    state="$(jq '.chalk.protected_refs = $ARGS.positional' "$GH_STATE" --args "$@")"
+    echo "$state" > "$GH_STATE"
+}
+
+@test "exits 1 and deletes nothing when the claude/ branches can't be listed" {
+    before="$(gh_state '.chalk.refs')"
+    GH_FAIL=matching-refs run --separate-stderr "$SCRIPT" chalk chalk-my_epic-5
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"failed to list claude/chalk-my_epic-5-"* ]]
+    [ "$(gh_state '.chalk.refs')" = "$before" ]
+    run grep DELETE "$GH_CALLS"
+    [ "$status" -eq 1 ]
+}
+
+@test "a failed claude/ deletion exits 1, still deletes the others and keeps the feature branch; a retry finishes" {
+    protect_refs heads/claude/chalk-my_epic-5-20230101120000
+    run --separate-stderr "$SCRIPT" chalk chalk-my_epic-5
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"failed to delete heads/claude/chalk-my_epic-5-20230101120000 "*"rule violations"* ]]
+    [ "$(gh_state '[.chalk.refs[] | select(contains("my_epic-5"))] | join(",")')" = \
+      "heads/feature/chalk-my_epic-5,heads/claude/chalk-my_epic-5-20230101120000" ]
+
+    protect_refs
+    run "$SCRIPT" chalk chalk-my_epic-5
+    [ "$status" -eq 0 ]
+    [ "$(gh_state '[.chalk.refs[] | select(contains("my_epic-5"))] | length')" = 0 ]
+}
+
+@test "exits 1 when the feature branch deletion is refused with a 422; a retry finishes" {
+    protect_refs heads/feature/chalk-my_epic-5
+    run --separate-stderr "$SCRIPT" chalk chalk-my_epic-5
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"failed to delete heads/feature/chalk-my_epic-5 "*"HTTP 422"* ]]
+    [ "$(gh_state '[.chalk.refs[] | select(contains("my_epic-5"))] | join(",")')" = "heads/feature/chalk-my_epic-5" ]
+
+    protect_refs
+    run "$SCRIPT" chalk chalk-my_epic-5
+    [ "$status" -eq 0 ]
+    [ "$(gh_state '[.chalk.refs[] | select(contains("my_epic-5"))] | length')" = 0 ]
+}

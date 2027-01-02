@@ -50,3 +50,15 @@ plan() { run "$REPO_ROOT/shared/plan-pr-state.sh" chalk "$1"; }
     GH_FAIL="issues?labels" run "$REPO_ROOT/shared/gh-list-epics.sh" chalk state:planning
     [ "$status" -ne 0 ]
 }
+@test "list epics: the state argument selects open, closed or all, with the same filters" {
+    list() { "$REPO_ROOT/shared/gh-list-epics.sh" chalk state:planning "$@" | jq -c '[.[] | [.number, .state]]'; }
+    [ "$(list closed)" = '[[12,"closed"]]' ]
+    [ "$(list all)" = '[[7,"open"],[5,"open"],[6,"open"],[8,"open"],[12,"closed"]]' ]
+    [ "$(list open)" = '[[7,"open"],[5,"open"],[6,"open"],[8,"open"]]' ]
+    [ "$(list)" = "$(list open)" ]
+}
+@test "list epics: an unknown state is rejected with exit 2" {
+    run "$REPO_ROOT/shared/gh-list-epics.sh" chalk state:planning merged
+    [ "$status" -eq 2 ]; [[ "$output" == Usage:* ]]
+    [ ! -s "$GH_CALLS" ]
+}

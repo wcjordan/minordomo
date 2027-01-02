@@ -60,7 +60,7 @@ minordomo/
 │   │   # GitHub issue state
 │   ├── list-new-issues.sh  — Lists a repo's issues that have not been ingested
 │   ├── ensure-gh-labels.sh — Creates any missing pipeline labels on a repo
-│   ├── gh-list-epics.sh    — Lists a repo's open epics by pipeline label; used by majordomo.py
+│   ├── gh-list-epics.sh    — Lists a repo's epics by pipeline label (open ones by default; optional state argument); used by majordomo.py
 │   ├── gh-list-impl-ready.sh — Lists epics ready for a worker across all repos, best first
 │   ├── gh-state-label.sh   — Adds, removes, or checks pipeline state labels on GH issues
 │   ├── gh-claim-stage.sh   — Claims, releases, or checks an epic's `stage-in-progress` label
