@@ -74,6 +74,8 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 
 When `claude` exits non-zero in a Jenkins worker job, `shared/handle-worker-exit.py` saves any uncommitted work to a `partial/` branch and posts a comment on the epic's issue. If no earlier failure of the same stage occurred in the last 24 hours, the `stage-in-progress` claim is released and Majordomo retries the stage on its next run. If there was an earlier failure within 24 hours, the claim is kept and the sweep releases it after 12 hours, as it does for any stale claim. When a job is aborted or times out, partial work is saved best-effort and the claim is kept so the stage is not automatically restarted.
 
+In this repo, CI (`.github/workflows/ci.yml`) doesn't run for plan PRs that only change `docs/planning/` and `docs/research/`, or for epic PRs while they are drafts. It runs when an epic PR is marked ready, and again on each later push, which cancels any run still going for an older commit.
+
 Repos that only allow squash merges get one commit per epic on the base branch; the per-stage commits are for reviewing the PR.
 
 ---

@@ -167,6 +167,10 @@ make test
 
 Runs shellcheck, a prompt validation script, a dry run of the setup scripts, `make check-safety`, and bats unit tests (`test/bats/`). Run before committing changes to shell scripts or system prompts.
 
+`test/run-bats.sh` runs the bats files in parallel, one per CPU; set `BATS_JOBS` to change how many run at once. Tests within a file run in order. A test must not share a fixed port or path with a test in another file, or write to the checkout. Output from failed files is printed at the end.
+
+CI has a newer version of bats than cloud sessions, so tests must pass with both. After changing anything in `test/`, also run `make test` with CI's version; see [`docs/setup/cloud-session-tests.md`](docs/setup/cloud-session-tests.md#bats-versions).
+
 For running the tests in a Claude Code cloud session, see [`docs/setup/cloud-session-tests.md`](docs/setup/cloud-session-tests.md).
 
 ---

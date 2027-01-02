@@ -2,9 +2,22 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # A PR skipped by paths-ignore never reports a result, so it could not be
+    # merged if this check became required.
+    paths-ignore:
+      - 'docs/planning/**'
+      - 'docs/research/**'
+
+# The draft flag is in the group so that a late run for a push made while the PR
+# was a draft can't cancel the run started by marking the PR ready.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}-${{ github.event.pull_request.draft }}
+  cancel-in-progress: true
 
 jobs:
   test:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -73,7 +73,7 @@ fi
 # bats unit tests
 # ---------------------------------------------------------------------------
 section "bats"
-if bats test/bats/; then
+if bash test/run-bats.sh; then
     ok "bats suite"
 else
     fail "bats suite"

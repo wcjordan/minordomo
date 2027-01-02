@@ -171,7 +171,7 @@ EOF
 
     # Alternative: directly test that exit code 4 behavior in majordomo tests (which mock the launcher).
     # For this bats test, skip the timeout test since it requires 120s.
-    skip "trigger timeout test requires 120s; covered via majordomo.bats mock of launch-cloud-worker.py"
+    skip "trigger timeout test requires 120s; covered via majordomo-implementation.bats mock of launch-cloud-worker.py"
 }
 
 # ---------------------------------------------------------------------------
