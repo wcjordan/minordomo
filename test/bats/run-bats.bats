@@ -14,14 +14,18 @@ make_fixture() {
     printf '@test "%s test" {\n    %s\n}\n' "$1" "$2" > "$FIXTURES/$1.bats"
 }
 
-# Run the script without the outer bats run's variables.
+# Run the script without the outer bats run's variables. Its internal directory also has to come
+# off PATH: the "bats" there only works with variables that the real command sets (bats 1.13).
 # Usage: run_script [VAR=value...]
 run_script() {
-    local var unset_args=()
+    local var path unset_args=()
     for var in $(compgen -e BATS_); do
         unset_args+=(-u "$var")
     done
-    run env "${unset_args[@]}" "$@" bash "$REPO_ROOT/test/run-bats.sh" "$FIXTURES" 3>&-
+    path=":$PATH:"
+    path="${path//":$BATS_LIBEXEC:"/:}"
+    path="${path#:}"
+    run env "${unset_args[@]}" PATH="${path%:}" "$@" bash "$REPO_ROOT/test/run-bats.sh" "$FIXTURES" 3>&-
 }
 
 @test "all files pass: exits 0 and prints each file and the totals" {
