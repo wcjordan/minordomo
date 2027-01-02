@@ -16,36 +16,33 @@ This guide covers running `make test` in a Claude Code cloud session — what th
 **Installed by `make test`** (via `test/install-deps.sh`):
 
 - `shellcheck` 0.9.0
-- `bats` 1.10.0
+- `bats`, at the version set in `test/bats-version.sh` (see [The bats version](#the-bats-version))
 
-`test/install-deps.sh` detects the missing commands and runs `apt-get update && apt-get install -y shellcheck bats`. On subsequent runs in the same session the tools are already present and nothing is installed.
+`test/install-deps.sh` installs `shellcheck` with `apt-get update && apt-get install -y shellcheck`, and fetches bats from GitHub. On subsequent runs in the same session the tools are already present and nothing is installed.
 
 ---
 
-## bats versions
+## The bats version
 
-Each environment installs the version of bats that its Linux release provides, so they differ:
+`make test` uses the same bats version in every environment: cloud sessions, CI, Jenkins and macOS. `test/bats-version.sh` sets the version and its commit.
 
-| Environment | bats | Measured |
-|---|---|---|
-| Cloud sessions (Ubuntu 24.04) | 1.10.0 | January 2027 |
-| CI (`ubuntu-latest`, Ubuntu 26.04) | 1.13.0 | January 2027 |
+`test/install-deps.sh` fetches that commit into `~/.cache/minordomo/bats-<commit>` (or under `$XDG_CACHE_HOME`, if set) and checks it. It doesn't change a bats that is already installed on the system, and it downloads nothing if the right version is already there. If the download fails, `make test` stops.
 
-The Jenkins image and Homebrew can have other versions. `make test` prints the version at the start, so check the CI log if this table might be out of date.
-
-**Tests must pass with both versions.** CI skips draft PRs, so a test that only fails with CI's version isn't noticed until the epic PR is marked ready. After changing anything in `test/`, also run the tests with CI's version:
+**To change the version**, update the version and the commit in `test/bats-version.sh`, then run `make test`. Get the commit with:
 
 ```bash
-bats_dir="$(mktemp -d)"
-git clone -q --depth 1 -b v1.13.0 https://github.com/bats-core/bats-core "$bats_dir"
-PATH="$bats_dir/bin:$PATH" make test
+git ls-remote https://github.com/bats-core/bats-core 'refs/tags/v<version>^{}'
 ```
 
-This doesn't change the installed version. To keep tests working with both:
+Keep the `^{}`. Without it, the command returns the ID of the tag object instead of the commit.
 
-- Don't use features added after 1.10.
-- Don't depend on bats' internal files or variables.
-- Take extra care with tests that start bats from inside bats. Use `run_script` in `test/bats/run-bats.bats` as an example: it clears the outer run's `BATS_*` variables and takes bats' internal directory off `PATH`.
+**To run a single file**, after `make test` has run once on the machine:
+
+```bash
+source test/bats-version.sh && PATH="$PINNED_BATS_DIR/bin:$PATH" bats test/bats/<file>.bats
+```
+
+Take extra care with tests that start bats from inside bats. Use `run_script` in `test/bats/run-bats.bats` as an example: it clears the outer run's `BATS_*` variables and takes bats' internal directory off `PATH`.
 
 ---
 
@@ -63,7 +60,9 @@ The **Default** environment works with no setup script and no environment variab
 - `security.ubuntu.com`
 - `download.docker.com`
 
-All three are on the default allowlist in the cloud environment. No other external hosts are needed once the tools are installed.
+`git` fetches bats from `github.com`.
+
+All four are on the default allowlist in the cloud environment. No other external hosts are needed once the tools are installed.
 
 ---
 
@@ -71,8 +70,9 @@ All three are on the default allowlist in the cloud environment. No other extern
 
 | Step | Time (measured) |
 |---|---|
-| `apt-get update && apt-get install -y shellcheck bats` | ~7 s |
-| `make test` (727 bats tests, 9 sections, 4 CPUs) | ~1 min 15 s |
+| `apt-get update && apt-get install -y shellcheck` | ~4 s |
+| Fetching bats | ~1 s |
+| `make test` (736 bats tests, 9 sections, 4 CPUs) | ~1 min 15 s |
 
 The bats files run in parallel, one per CPU, so the time depends on the machine. The total is close to the Bash tool's 2-minute default timeout, so ask for a 10-minute timeout when running `make test`:
 
@@ -84,7 +84,7 @@ Run `make test` with a 10-minute timeout.
 
 ## Limits
 
-Nothing was found that can't run in a cloud session. The tests use mocks and a local server on `127.0.0.1:18999`; no external host is needed beyond the apt sources above.
+Nothing was found that can't run in a cloud session. The tests use mocks and a local server on `127.0.0.1:18999`; no external host is needed beyond those listed above.
 
 ---
 
@@ -93,10 +93,12 @@ Nothing was found that can't run in a cloud session. The tests use mocks and a l
 If you want the tools cached across sessions, add this as the environment's setup script:
 
 ```bash
-apt-get update && apt-get install -y shellcheck bats
+apt-get update && apt-get install -y shellcheck
 ```
 
-**Warning:** if the setup script exits non-zero, the session may fail to start. Test the script before saving it. Installing from `test/install-deps.sh` instead adds about 7 seconds per new session and works in every environment without a setup script.
+bats isn't included, because `make test` fetches its own version in about a second.
+
+**Warning:** if the setup script exits non-zero, the session may fail to start. Test the script before saving it. Installing from `test/install-deps.sh` instead adds about 5 seconds per new session and works in every environment without a setup script.
 
 ---
 
