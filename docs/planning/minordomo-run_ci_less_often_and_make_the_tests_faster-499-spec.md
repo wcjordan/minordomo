@@ -133,3 +133,4 @@ Time of `make test`, one run each, measured in the same 4-CPU cloud session, as 
 |---|---|---|
 | Before (bats files in sequence) | 4 min 24 s, including installing shellcheck and bats | 713 |
 | After stage 2 (bats files in parallel) | 1 min 29 s | 727 |
+| After stage 3 (`majordomo.bats` split in four) | 1 min 15 s | 727 |
