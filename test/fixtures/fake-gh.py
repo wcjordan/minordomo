@@ -7,7 +7,8 @@ applies writes, so tests can check the resulting labels and body.
 
 State is the JSON file $GH_STATE: {"<repo>": {"labels": [...], "refs": [...], "pulls": [...], "issues":
 {"<n>": {"title", "user", "state", "body", "labels", "editor", "edited_at", "timeline", "comments"}},
-"contents": {"<path>": "<text>"}}}
+"contents": {"<path>": "<text>"}, "protected_refs": [...]}}
+Deleting a ref listed in "protected_refs" (e.g. "heads/feature/x") fails with a 422 ruleset violation.
 Every call is appended to $GH_CALLS. If $GH_FAIL is set, calls containing that text fail with HTTP 502.
 
 Non-api commands supported: issue list, pr list, pr create, pr ready.
@@ -347,7 +348,9 @@ def respond():
             ref_name = match.group(1)  # e.g. "heads/feature/foo-bar-1"
             refs = repo.get("refs", [])
             if ref_name not in refs:
-                fail(404, "Reference does not exist")
+                fail(422, "Reference does not exist")
+            if ref_name in repo.get("protected_refs", []):
+                fail(422, "Repository rule violations found\n\nCannot delete this ref")
             refs.remove(ref_name)
             return None
     if rest == "commits":
