@@ -63,7 +63,7 @@ All merges across branches require a human-reviewed PR. Agents never merge direc
 
 - **Feature branch** — created by Majordomo before the planner runs; holds the spec doc (`docs/planning/<epic-key>-spec.md`) during implementation; the spec is deleted before the PR is marked ready
 - **Task branches** — used by the planning agent only; named `task/<epic-key>`
-- **Work branches** — used by cloud worker sessions; named `claude/<epic-key>-<UTC timestamp>`. One per session. Majordomo copies finished stage commits from the work branch to the feature branch.
+- **Work branches** — used by cloud worker sessions; named `claude/<epic-key>-<UTC timestamp>`. One per session. Majordomo copies finished stage commits from the work branch to the feature branch, and deletes the work branches once the epic PR is merged.
 - **task → feature PR** — the plan PR; opened ready for review (not draft); merging it approves the plan
 - **feature → base PR** — one per epic. After the first stage is published, a draft PR is opened. Each stage adds one commit. When all stages are done, Majordomo cleans up the planning docs, writes the final title and description, and marks it ready; reviewed and merged by human
 - **Partial branches** — `partial/<epic-key>-<stage>-<sha>` holds unfinished work from a stage that failed, was aborted, or whose `claude` process was stopped mid-run, for reference. Nothing deletes these automatically
@@ -105,7 +105,7 @@ The Majordomo job runs every 30 minutes via `shared/majordomo.py`. Each run:
 7. Publishes finished stages from cloud worker branches (`shared/publish-cloud-stages.py`).
 8. Launches at most one worker for the top ready `state:implementing` epic.
 9. Finalizes `state:awaiting-final-review` epics whose PRs are not yet ready (skips any with `needs-input`).
-9. Closes completed epics whose PRs have merged.
+10. Finishes epics whose PRs have merged: closes the issue if GitHub hasn't already closed it on merge, deletes the epic's `feature/` and `claude/` branches, then removes the `state:awaiting-final-review` label. If a deletion fails, the run reports an error and keeps the label, and the next run tries again. Issues closed without a merged PR are left alone.
 
 The script exits 0 when there is nothing to do and 1 when any step reports an error. The `--dry-run` flag reads GitHub and prints what would happen without making any changes.
 

@@ -63,32 +63,83 @@ EOF
     grep -q "chalk chalk-done_epic-20" "$DELETE_LOG"
 }
 
-@test "close_completed_epics: delete-epic-branches failure is a warning, not an error" {
+# Two merged epics that GitHub has already closed, each with a feature and a work branch. Uses the real
+# delete-epic-branches.sh.
+setup_closed_epics() {
     setup_fake_gh '{"chalk":{"issues":{
-        "20":{"title":"Done Epic","labels":["state:awaiting-final-review","P2","pipeline-ingested"],"state":"open"}
-    },"labels":[],"pulls":[
-        {"number":1,"url":"https://github.com/wcjordan/chalk/pull/1","state":"MERGED","merged":true,
-         "isDraft":false,"head":"feature/chalk-done_epic-20","base":"main","title":"Done"}
+        "20":{"title":"Done Epic","labels":["state:awaiting-final-review","P2"],"state":"closed"},
+        "21":{"title":"Next Epic","labels":["state:awaiting-final-review","P2"],"state":"closed"}
+    },"labels":[],"refs":["heads/main",
+        "heads/feature/chalk-done_epic-20","heads/claude/chalk-done_epic-20-20270101000000",
+        "heads/feature/chalk-next_epic-21","heads/claude/chalk-next_epic-21-20270101000000"],
+    "pulls":[
+        {"number":1,"state":"closed","merged":true,"head":"feature/chalk-done_epic-20","base":"main"},
+        {"number":2,"state":"closed","merged":true,"head":"feature/chalk-next_epic-21","base":"main"}
     ]}}'
+    rm "$MOCKS/delete-epic-branches.sh"
+}
 
-    cat > "$MOCKS/resolve-epic-key.sh" <<'EOF'
-#!/usr/bin/env bash
-echo "chalk-done_epic-20"
-EOF
-    chmod +x "$MOCKS/resolve-epic-key.sh"
-
-    cat > "$MOCKS/delete-epic-branches.sh" <<'EOF'
-#!/usr/bin/env bash
-echo "delete failed" >&2
-exit 1
-EOF
-    chmod +x "$MOCKS/delete-epic-branches.sh"
+@test "close_completed_epics: an issue GitHub already closed has its branches and label removed" {
+    setup_closed_epics
 
     run_majordomo
-    # Run still succeeds — delete failure is best-effort
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Cleaned up chalk#20 (chalk-done_epic-20)"* ]]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "2" ]]
+    [ "$(gh_state '.chalk.refs | join(",")')" = "heads/main" ]
+    [ "$(gh_state '.chalk.issues["20"].labels | join(",")')" = "P2" ]
+    [ "$(gh_state '.chalk.issues["21"].labels | join(",")')" = "P2" ]
+    run grep PATCH "$GH_CALLS"
+    [ "$status" -eq 1 ]
+}
+
+@test "close_completed_epics: a failed branch deletion keeps the label, and the next run retries it" {
+    setup_closed_epics
+    state="$(jq '.chalk.protected_refs = ["heads/claude/chalk-done_epic-20-20270101000000"]' "$GH_STATE")"
+    echo "$state" > "$GH_STATE"
+
+    run_majordomo
+    [ "$status" -eq 1 ]
+    [ "$(parse_log | jq -c '[.errors[] | [.kind, .issue, .next]]')" = \
+      '[["branch_delete_failed",20,"retried on the next run"]]' ]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "1" ]]
+    [[ "$(get_step_field close_completed_epics epics_skipped)" == "1" ]]
+    [ "$(gh_state '.chalk.issues["20"].labels | join(",")')" = "state:awaiting-final-review,P2" ]
+    # The other epic is still finished
+    [ "$(gh_state '.chalk.issues["21"].labels | join(",")')" = "P2" ]
+    [ "$(gh_state '.chalk.refs | join(",")')" = \
+      "heads/main,heads/feature/chalk-done_epic-20,heads/claude/chalk-done_epic-20-20270101000000" ]
+
+    state="$(jq 'del(.chalk.protected_refs)' "$GH_STATE")"
+    echo "$state" > "$GH_STATE"
+    run_majordomo
     [ "$status" -eq 0 ]
     [[ "$(get_step_field close_completed_epics epics_closed)" == "1" ]]
-    [[ "$(get_field status)" == "success" ]]
+    [ "$(gh_state '.chalk.refs | join(",")')" = "heads/main" ]
+    [ "$(gh_state '.chalk.issues["20"].labels | join(",")')" = "P2" ]
+}
+
+@test "close_completed_epics: closed issues with no PR or an unmerged PR are left alone" {
+    setup_closed_epics
+    state="$(jq '.chalk.pulls = [{"number":1,"state":"closed","head":"feature/chalk-done_epic-20","base":"main"}]' "$GH_STATE")"
+    echo "$state" > "$GH_STATE"
+    before="$(gh_state '[.chalk.refs, .chalk.issues[].labels]')"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [[ "$(get_step_field close_completed_epics epics_skipped)" == "2" ]]
+    [[ "$(get_step_field close_completed_epics epics_closed)" == "0" ]]
+    [ "$(gh_state '[.chalk.refs, .chalk.issues[].labels]')" = "$before" ]
+}
+
+@test "close_completed_epics: dry run with closed, merged epics makes no writes" {
+    setup_closed_epics
+
+    run_majordomo --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[dry-run] would clean up chalk#20 (chalk-done_epic-20)"* ]]
+    run grep -E "POST|PATCH|DELETE" "$GH_CALLS"
+    [ "$status" -eq 1 ]
 }
 
 @test "close_completed_epics: open PR leaves epic alone" {
@@ -154,6 +205,26 @@ for s in d.get('steps', []):
         assert 'https://github.com/wcjordan/chalk/pull/5' in urls, f'URL not found: {urls}'
         break
 "
+}
+
+@test "check_story_completion: a closed issue is not finalized" {
+    setup_fake_gh '{"chalk":{"issues":{
+        "30":{"title":"Closed Epic","labels":["state:awaiting-final-review","P2"],"state":"closed"}
+    },"labels":[],"pulls":[
+        {"number":5,"state":"OPEN","isDraft":true,"head":"feature/chalk-closed_epic-30","base":"main"}
+    ]}}'
+
+    FINALIZER_LOG="$BATS_TEST_TMPDIR/finalizer-calls.txt"
+    cat > "$MOCKS/run-finalizer.py" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$FINALIZER_LOG"
+EOF
+    chmod +x "$MOCKS/run-finalizer.py"
+
+    run_majordomo
+    [ "$status" -eq 0 ]
+    [ ! -s "$FINALIZER_LOG" ]
+    [[ "$(get_step_field check_story_completion epics_checked)" == "0" ]]
 }
 
 @test "check_story_completion: needs-input epic is left alone" {

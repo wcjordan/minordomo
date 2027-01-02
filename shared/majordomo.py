@@ -911,7 +911,12 @@ def step_check_story_completion(config: dict, dry_run: bool,
 
 
 def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]:
-    """Close GH issues for epics whose feature PRs are merged. Returns (log_entry, errors)."""
+    """Finish epics whose feature PRs are merged. Returns (log_entry, errors).
+
+    Closes the issue if it is still open, deletes the epic's branches and removes
+    state:awaiting-final-review. GitHub usually closes the issue itself when the PR is merged, so
+    closed issues are included. Epics whose PR was not merged are left alone.
+    """
     errors = []
     epics_checked = 0
     epics_closed = 0
@@ -920,9 +925,11 @@ def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]
 
     for project in config["projects"]:
         repo = project["repo"]
-        cmd = [_find_script("gh-list-epics.sh"), repo, "state:awaiting-final-review"]
+        cmd = [_find_script("gh-list-epics.sh"), repo, "state:awaiting-final-review", "all"]
         try:
-            stdout, _ = run_script(cmd, dry_run=False)
+            # The script resolves each epic's key in turn. If a large backlog of closed epics timed
+            # out, it would time out on every later run too, so allow longer than the default.
+            stdout, _ = run_script(cmd, dry_run=False, timeout=300)
             epics = json.loads(stdout)
         except (RuntimeError, json.JSONDecodeError) as e:
             errors.append(_make_error("close_completed_epics", "list_epics_failed", str(e),
@@ -932,6 +939,7 @@ def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]
         for epic in epics:
             number = epic["number"]
             epic_key = epic["epic_key"]
+            is_open = epic["state"] == "open"
             epics_checked += 1
 
             cmd_state = [_find_script("epic-pr-state.sh"), repo, base_branch, epic_key]
@@ -950,30 +958,41 @@ def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]
                 continue
 
             if dry_run:
-                print(f"[dry-run] would close {repo}#{number} ({epic_key})")
+                print(f"[dry-run] would {'close' if is_open else 'clean up'} {repo}#{number} ({epic_key})")
                 epics_closed += 1
                 continue
 
-            # Close the issue (already closed is not an error)
+            # Close the issue, unless GitHub already did
+            if is_open:
+                try:
+                    proc = subprocess.run(
+                        ["gh", "api", "--method", "PATCH",
+                         f"/repos/wcjordan/{repo}/issues/{number}",
+                         "-f", "state=closed"],
+                        capture_output=True, text=True, timeout=30
+                    )
+                    if proc.returncode != 0 and "already" not in proc.stderr.lower():
+                        if "404" not in proc.stderr:
+                            raise RuntimeError(
+                                f"gh api exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
+                            )
+                except (RuntimeError, subprocess.TimeoutExpired) as e:
+                    errors.append(_make_error("close_completed_epics", "gh_close_failed", str(e),
+                                              "retried on the next run", repo=repo, issue=number))
+                    epics_skipped += 1
+                    continue
+
+            # Delete feature and work branches
             try:
-                proc = subprocess.run(
-                    ["gh", "api", "--method", "PATCH",
-                     f"/repos/wcjordan/{repo}/issues/{number}",
-                     "-f", "state=closed"],
-                    capture_output=True, text=True, timeout=30
-                )
-                if proc.returncode != 0 and "already" not in proc.stderr.lower():
-                    if "404" not in proc.stderr:
-                        raise RuntimeError(
-                            f"gh api exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
-                        )
+                run_script([_find_script("delete-epic-branches.sh"), repo, epic_key],
+                           dry_run=False, timeout=60)
             except RuntimeError as e:
-                errors.append(_make_error("close_completed_epics", "gh_close_failed", str(e),
+                errors.append(_make_error("close_completed_epics", "branch_delete_failed", str(e),
                                           "retried on the next run", repo=repo, issue=number))
                 epics_skipped += 1
                 continue
 
-            # Remove state:awaiting-final-review label
+            # Remove the label last: it is what makes a later run find this epic and retry it
             try:
                 run_script([_find_script("gh-state-label.sh"), "remove", repo, str(number),
                             "state:awaiting-final-review"], dry_run=False)
@@ -983,16 +1002,8 @@ def step_close_completed_epics(config: dict, dry_run: bool) -> tuple[dict, list]
                 epics_skipped += 1
                 continue
 
-            # Delete feature and work branches (best-effort: failures are warnings only)
-            rc_del, _, stderr_del, _ = run_check(
-                [_find_script("delete-epic-branches.sh"), repo, epic_key],
-                dry_run=False, timeout=60)
-            if rc_del != 0:
-                print(f"Warning: delete-epic-branches.sh exited {rc_del} for {epic_key}: "
-                      f"{stderr_del.strip()[-200:]}", file=sys.stderr)
-
             epics_closed += 1
-            print(f"Closed {repo}#{number} ({epic_key})")
+            print(f"{'Closed' if is_open else 'Cleaned up'} {repo}#{number} ({epic_key})")
 
     entry = {
         "step": "close_completed_epics",

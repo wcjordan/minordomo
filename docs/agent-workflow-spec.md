@@ -94,4 +94,4 @@ A Claude Code cloud scheduled task runs weekly (Mondays at 09:07 UTC). It detect
 8. `publish_cloud_stages` — copy finished stages from cloud worker branches to feature branches (`shared/publish-cloud-stages.py`)
 9. `launch_worker` — launch a worker for the top ready epic via `shared/gh-list-impl-ready.sh` (skipped if a planner launched)
 10. `check_story_completion` — finalize `state:awaiting-final-review` epics (runs `shared/run-finalizer.py`; skips `needs-input` epics)
-11. `close_completed_epics` — close epics whose feature PRs have merged
+11. `close_completed_epics` — finish epics whose feature PRs have merged, including those whose issue GitHub already closed: close the issue if it is open, delete the epic's branches, then remove `state:awaiting-final-review` (kept if a deletion fails, so the next run retries)
