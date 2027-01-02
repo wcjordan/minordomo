@@ -137,7 +137,7 @@ minordomo/
 │       ├── cloud-session-tests.md — Running `make test` in a Claude Code cloud session
 │       ├── discord-webhook-setup.md — Discord webhook setup guide (Jenkins credential, channel config)
 │       └── librarian-scheduled-task-setup.md — Librarian Claude Code scheduled task setup guide
-├── .github/workflows/ci.yml — Runs `make test` on pull requests
+├── .github/workflows/ci.yml — Runs `make test` on pull requests that are ready for review (not drafts, or PRs that only change `docs/planning/` or `docs/research/`)
 ├── .github/workflows/pipeline-heartbeat.yml — Checks the pipeline heartbeat every 6 hours; alerts if stale
 ├── AGENTS.md                — Symlink to CLAUDE.md
 ├── CLAUDE.md                — Agent trust model and implementation patterns
