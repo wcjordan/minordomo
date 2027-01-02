@@ -19,6 +19,11 @@ section "Dependencies"
 
 bash test/install-deps.sh
 
+# If this directory doesn't exist, the system's bats is already the right version.
+# shellcheck source=test/bats-version.sh
+source test/bats-version.sh
+export PATH="$PINNED_BATS_DIR/bin:$PATH"
+
 ok "shellcheck $(shellcheck --version | awk 'NR==2{print $2}')"
 ok "bats $(bats --version)"
 ok "$(jq --version)"
