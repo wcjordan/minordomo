@@ -22,6 +22,33 @@ This guide covers running `make test` in a Claude Code cloud session — what th
 
 ---
 
+## bats versions
+
+Each environment installs the version of bats that its Linux release provides, so they differ:
+
+| Environment | bats | Measured |
+|---|---|---|
+| Cloud sessions (Ubuntu 24.04) | 1.10.0 | January 2027 |
+| CI (`ubuntu-latest`, Ubuntu 26.04) | 1.13.0 | January 2027 |
+
+The Jenkins image and Homebrew can have other versions. `make test` prints the version at the start, so check the CI log if this table might be out of date.
+
+**Tests must pass with both versions.** CI skips draft PRs, so a test that only fails with CI's version isn't noticed until the epic PR is marked ready. After changing anything in `test/`, also run the tests with CI's version:
+
+```bash
+bats_dir="$(mktemp -d)"
+git clone -q --depth 1 -b v1.13.0 https://github.com/bats-core/bats-core "$bats_dir"
+PATH="$bats_dir/bin:$PATH" make test
+```
+
+This doesn't change the installed version. To keep tests working with both:
+
+- Don't use features added after 1.10.
+- Don't depend on bats' internal files or variables.
+- Take extra care with tests that start bats from inside bats. Use `run_script` in `test/bats/run-bats.bats` as an example: it clears the outer run's `BATS_*` variables and takes bats' internal directory off `PATH`.
+
+---
+
 ## Environment
 
 The **Default** environment works with no setup script and no environment variables. No repo-specific configuration is needed.
